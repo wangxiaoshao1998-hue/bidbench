@@ -174,20 +174,35 @@ def verify_tsa_stamps(
 def verify_cnb_issue(base: Path, commitment: dict, round_ts: int, online: bool) -> None:
     cnb_path = base / "cnb-issue.json"
     if not cnb_path.exists():
+        check(
+            commitment.get("match_seq") is None,
+            f"正式赛季场次 (#{commitment.get('match_seq')}) 缺少开奖前公网登记凭证 cnb-issue.json（禁止仅凭本地离线时间戳代替公网预先公示）！",
+        )
         return
     cnb = json.loads(cnb_path.read_text(encoding="utf-8"))
+    platform = str(cnb.get("platform") or "CNB")
     created_unix = float(cnb["created_at_unix"])
-    check(created_unix < round_ts, f"CNB 封存 Issue 创建时间不早于 drand 开奖时间！")
+    check(created_unix < round_ts, f"{platform} 封存 Issue 创建时间不早于 drand 开奖时间！")
     lead = round_ts - created_unix
-    print(f"[PASS]    ↳ 腾讯 CNB 公开封存 Issue #{cnb['issue_number']} 服务器时间早于开奖 {lead:.1f} 秒：{cnb['web_url']}")
+    print(f"[PASS]    ↳ {platform} 公开封存 Issue #{cnb['issue_number']} 服务器时间早于开奖 {lead:.1f} 秒：{cnb['web_url']}")
 
-    cnb_token = os.environ.get("CNB_TOKEN", "").strip()
-    if online and cnb_token:
-        remote = fetch_json(
-            f"https://api.cnb.cool/{cnb['repo']}/-/issues/{cnb['issue_number']}",
-            headers={"Authorization": f"Bearer {cnb_token}"},
-        )
-        check(remote.get("created_at") == cnb["created_at"], "CNB 远端 Issue 创建时间与本地记录不一致！")
+    if not online:
+        return
+
+    remote: dict | None = None
+    if platform.lower() == "github":
+        # GitHub 公开仓库 REST API 无需任何令牌即可由任意第三方直接联网核验服务器 created_at 与承诺正文
+        remote = fetch_json(f"https://api.github.com/repos/{cnb['repo']}/issues/{cnb['issue_number']}")
+    else:
+        cnb_token = os.environ.get("CNB_TOKEN", "").strip()
+        if cnb_token:
+            remote = fetch_json(
+                f"https://api.cnb.cool/{cnb['repo']}/-/issues/{cnb['issue_number']}",
+                headers={"Authorization": f"Bearer {cnb_token}"},
+            )
+
+    if remote is not None:
+        check(remote.get("created_at") == cnb["created_at"], f"{platform} 远端 Issue 创建时间与本地记录不一致！")
         body = str(remote.get("body") or "")
         salted_commit = str(commitment.get("salted_pool_commitment_sha256") or "").strip()
         has_plain_sha = commitment["pool_sha256"] in body
@@ -196,10 +211,10 @@ def verify_cnb_issue(base: Path, commitment: dict, round_ts: int, online: bool) 
         )
         check(
             has_plain_sha or has_salted_sha,
-            "CNB 远端 Issue 正文未包含正确的 pool.csv SHA-256 或开奖前加盐承诺指纹 salted_pool_commitment_sha256！",
+            f"{platform} 远端 Issue 正文未包含正确的 pool.csv SHA-256 或开奖前加盐承诺指纹 salted_pool_commitment_sha256！",
         )
-        check(str(commitment["target_round"]) in body, "CNB 远端 Issue 正文未包含锁定的目标期号！")
-        print(f"[PASS]    ↳ 已联网核对 CNB OpenAPI Issue #{cnb['issue_number']} 正文承诺指纹与腾讯服务器时间戳一致。")
+        check(str(commitment["target_round"]) in body, f"{platform} 远端 Issue 正文未包含锁定的目标期号！")
+        print(f"[PASS]    ↳ 已联网核对 {platform} 官方 API Issue #{cnb['issue_number']} 正文承诺指纹与服务器时间戳一致。")
 
 
 def main() -> None:

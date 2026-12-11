@@ -60,8 +60,10 @@ from preflight_balance_gate import assert_preflight_balance_gate
 from timestamp_proof import (
     DEFAULT_CNB_REPO,
     create_cnb_precommit_issue,
+    create_github_precommit_issue,
     git_commit_and_push_cnb,
     post_cnb_result_comment,
+    post_github_result_comment,
     stamp_file_rfc3161,
 )
 
@@ -572,7 +574,11 @@ def run_pipeline(args: argparse.Namespace, api_key: str, out_dir: Path, state: L
             stage=2,
             commitment=commitment,
             tsa_status="⏳ 正在申请权威 RFC 3161 时间戳公章…",
-            cnb_status="⏳ 正在推送开奖前加密指纹承诺…" if args.cnb_token else "未配置 CNB_TOKEN（跳过推送）",
+            cnb_status=(
+                "⏳ 正在向公网仓库发布开奖前加密指纹承诺 Issue…"
+                if (args.cnb_token or (getattr(args, "github_repo", "").strip() and not getattr(args, "allow_offline_precommit", False)))
+                else "离线演练模式（跳过公网推送）"
+            ),
             countdown_sec=max(0.0, round_ts - time.time()),
         )
         state.log(
@@ -598,25 +604,49 @@ def run_pipeline(args: argparse.Namespace, api_key: str, out_dir: Path, state: L
         else:
             state.update(tsa_status="⚠️ TSA 暂不可用")
 
-        # 2B. 开奖前推送公开仓库：默认仅公开加密指纹 public-precommit.json + 对应 RFC3161 .tsr 公章（零泄题且开奖前即可由外部独立验章）
-        if args.cnb_token:
+        # 2B. 开奖前公网登记承诺：优先向干净的 GitHub 公开仓库创建服务器时间戳封存 Issue（外部零令牌可查），若配 CNB_TOKEN 则同步双推 CNB；
+        #     正式赛 (--match-seq >= 1) 严禁静默退化为仅存本地硬盘！
+        if getattr(args, "reveal_immediately", False):
+            pre_files = [
+                pool_path,
+                commitment_path,
+                public_precommit_path,
+                recheck_dst,
+                out_dir / "tsa-timestamps.json",
+            ] + list(out_dir.glob("*.tsr"))
+            precommit_for_issue = commitment
+        else:
+            pre_files = [
+                public_precommit_path,
+                recheck_dst,
+                out_dir / "tsa-timestamps.json",
+            ] + list(out_dir.glob("precommit_*.tsr"))
+            precommit_for_issue = {**public_precommit, "pool_sha256": f"SEALED_UNTIL_SUBMISSION_LOCK:{salted_pool_commitment_sha256}"}
+
+        gh_repo_target = str(getattr(args, "github_repo", "") or "").strip()
+        offline_precommit = bool(getattr(args, "allow_offline_precommit", False))
+        public_anchor_recorded = False
+
+        if gh_repo_target and not offline_precommit and is_github_cli_authenticated():
+            gh_issue = create_github_precommit_issue(
+                github_repo=gh_repo_target,
+                commitment=precommit_for_issue,
+                git_sha=judge_git_commit_sha,
+                tsa_records=tsa_records,
+                log_fn=state.log,
+            )
+            if precommit_strict and (
+                gh_issue.get("created_at_unix") is None or float(gh_issue["created_at_unix"]) >= round_ts
+            ):
+                raise RuntimeError(
+                    f"GitHub 封存 Issue #{gh_issue.get('issue_number')} 服务器时间未能早于 drand #{target_round} 开奖时刻，中止本轮抽题！"
+                )
+            (out_dir / "cnb-issue.json").write_text(json.dumps(gh_issue, ensure_ascii=False, indent=2), encoding="utf-8")
+            public_anchor_recorded = True
+            state.update(cnb_status=f"✅ 已在 GitHub 公示封存 Issue #{gh_issue['issue_number']} ({gh_issue['created_at']})")
+
+        if args.cnb_token and not offline_precommit:
             repo_root = HERE.parent
-            if getattr(args, "reveal_immediately", False):
-                pre_files = [
-                    pool_path,
-                    commitment_path,
-                    public_precommit_path,
-                    recheck_dst,
-                    out_dir / "tsa-timestamps.json",
-                ] + list(out_dir.glob("*.tsr"))
-                precommit_for_issue = commitment
-            else:
-                pre_files = [
-                    public_precommit_path,
-                    recheck_dst,
-                    out_dir / "tsa-timestamps.json",
-                ] + list(out_dir.glob("precommit_*.tsr"))
-                precommit_for_issue = {**public_precommit, "pool_sha256": f"SEALED_UNTIL_SUBMISSION_LOCK:{salted_pool_commitment_sha256}"}
             pre_sha = git_commit_and_push_cnb(
                 repo_root=repo_root,
                 paths_to_add=pre_files,
@@ -639,8 +669,17 @@ def run_pipeline(args: argparse.Namespace, api_key: str, out_dir: Path, state: L
                 raise RuntimeError(
                     f"CNB 封存 Issue #{cnb_issue.get('issue_number')} 服务器时间未能早于 drand #{target_round} 开奖时刻，中止本轮抽题！"
                 )
-            (out_dir / "cnb-issue.json").write_text(json.dumps(cnb_issue, ensure_ascii=False, indent=2), encoding="utf-8")
-            state.update(cnb_status=f"✅ 已推公开承诺 & 封存 Issue #{cnb_issue['issue_number']} ({cnb_issue['created_at']})")
+            target_issue_file = (out_dir / "cnb-mirror-issue.json") if public_anchor_recorded else (out_dir / "cnb-issue.json")
+            target_issue_file.write_text(json.dumps(cnb_issue, ensure_ascii=False, indent=2), encoding="utf-8")
+            if not public_anchor_recorded:
+                public_anchor_recorded = True
+                state.update(cnb_status=f"✅ 已推 CNB 公开承诺 & 封存 Issue #{cnb_issue['issue_number']} ({cnb_issue['created_at']})")
+
+        if getattr(args, "match_seq", None) is not None and not offline_precommit and not public_anchor_recorded:
+            raise RuntimeError(
+                "[开奖前公网承诺硬门禁阻断] 正式赛季场次必须在 drand 开奖前将加密承诺登记至公开 GitHub Issue（gh 登录）或 CNB 公开仓库（CNB_TOKEN），"
+                "严禁静默退化为仅存本地硬盘！"
+            )
 
         # 实时等待未来开奖时刻到来
         while True:
@@ -1302,8 +1341,39 @@ def preflight_local_gate6_codex_auth(*, model: str, strict: bool) -> None:
     finally:
         if prev_ch is not None:
             os.environ["CODEX_HOME"] = prev_ch
-        if prev_codex_home is not None:
-            os.environ["CODEX_HOME"] = prev_codex_home
+
+
+def is_github_cli_authenticated() -> bool:
+    env_gh = dict(os.environ)
+    env_gh["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + env_gh.get("PATH", "")
+    try:
+        r = subprocess.run(["gh", "auth", "status"], env=env_gh, capture_output=True, text=True, timeout=10)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def assert_official_precommit_channel_ready(
+    *,
+    match_seq: int | None,
+    github_repo: str,
+    cnb_token: str,
+    allow_offline_precommit: bool = False,
+    gh_authed_fn: Any = None,
+) -> None:
+    """正式赛开抽前硬门禁：若指定了正式场次号 (--match-seq >= 1)，开拉候选池前必须已具备至少一条可用的公网承诺发布通道（GitHub gh 登录或 CNB_TOKEN）。"""
+    if match_seq is None or allow_offline_precommit:
+        return
+    if int(match_seq) < 1:
+        raise ValueError(f"--match-seq 必须为 >= 1 的正整数，当前为 {match_seq}")
+    chk_gh = gh_authed_fn if gh_authed_fn is not None else is_github_cli_authenticated
+    has_gh = bool((github_repo or "").strip()) and bool(chk_gh())
+    has_cnb = bool((cnb_token or "").strip())
+    if not has_gh and not has_cnb:
+        raise RuntimeError(
+            f"[正式赛开奖前公网承诺门禁阻断] 场次 #{int(match_seq):03d} 既未检测到已登录的 GitHub CLI (`gh auth login`)，"
+            "也未配置环境变量 `CNB_TOKEN`；严禁在无公网预先承诺通道的情况下仅凭本地硬盘开抽！"
+        )
 
 
 def default_yesterday_cst() -> str:
@@ -1796,6 +1866,11 @@ def main() -> None:
         default=None,
         help="可选：显式指定开奖前锁定的 40 位公开评标代码 Commit SHA（默认在线读取 --github-repo main HEAD）",
     )
+    parser.add_argument(
+        "--allow-offline-precommit",
+        action="store_true",
+        help="仅限离线机制演练：允许在不推送 GitHub/CNB 公网封存 Issue 的情况下运行抽题",
+    )
     args = parser.parse_args()
     if args.local_gate6 is None:
         args.local_gate6 = "auto" if args.reveal_immediately else "require"
@@ -1803,35 +1878,55 @@ def main() -> None:
 
     out_dir = (args.out_dir or (HERE.parent / "runs" / args.date)).resolve()
     if args.reveal_only:
-        if not args.cnb_token:
-            print("错误：--reveal-only 需要配置环境变量 CNB_TOKEN 以推送揭题复核包。", file=sys.stderr)
+        cnb_issue_path = out_dir / "cnb-issue.json"
+        ci = json.loads(cnb_issue_path.read_text(encoding="utf-8")) if cnb_issue_path.is_file() else {}
+        is_gh_issue = str(ci.get("platform") or "").lower() == "github"
+        if not args.cnb_token and not (is_gh_issue and is_github_cli_authenticated()):
+            print("错误：--reveal-only 需要已登录 GitHub CLI（对应 GitHub 封存 Issue）或配置环境变量 CNB_TOKEN。", file=sys.stderr)
             sys.exit(2)
         print(f">>> [v2.0 到点/交卷后揭题] 正在公开完整候选名单、盐值承诺与跳过记录：{out_dir}", flush=True)
-        repo_root = HERE.parent
-        final_sha = git_commit_and_push_cnb(
-            repo_root=repo_root,
-            paths_to_add=[out_dir],
-            commit_msg=f"feat(draw-reveal): reveal sealed pool & selection report for {out_dir.name}",
-            cnb_repo=args.cnb_repo,
-            cnb_token=args.cnb_token,
-            log_fn=lambda m, _k="info": print(m, flush=True),
-        )
-        cnb_issue_path = out_dir / "cnb-issue.json"
-        if cnb_issue_path.exists():
-            ci = json.loads(cnb_issue_path.read_text(encoding="utf-8"))
-            beacon = json.loads((out_dir / "beacon.json").read_text(encoding="utf-8"))
-            report = json.loads((out_dir / "selection-report.json").read_text(encoding="utf-8"))
-            post_cnb_result_comment(
-                cnb_repo=args.cnb_repo,
-                cnb_token=args.cnb_token,
+        beacon = json.loads((out_dir / "beacon.json").read_text(encoding="utf-8"))
+        report = json.loads((out_dir / "selection-report.json").read_text(encoding="utf-8"))
+        if is_gh_issue and ci.get("issue_number") and is_github_cli_authenticated():
+            post_github_result_comment(
+                github_repo=str(ci.get("repo") or args.github_repo),
                 issue_number=ci["issue_number"],
                 beacon=beacon,
                 report=report,
-                final_git_sha=final_sha,
                 log_fn=lambda m, _k="info": print(m, flush=True),
             )
+        if args.cnb_token:
+            repo_root = HERE.parent
+            final_sha = git_commit_and_push_cnb(
+                repo_root=repo_root,
+                paths_to_add=[out_dir],
+                commit_msg=f"feat(draw-reveal): reveal sealed pool & selection report for {out_dir.name}",
+                cnb_repo=args.cnb_repo,
+                cnb_token=args.cnb_token,
+                log_fn=lambda m, _k="info": print(m, flush=True),
+            )
+            cnb_target = (out_dir / "cnb-mirror-issue.json") if (out_dir / "cnb-mirror-issue.json").is_file() else cnb_issue_path
+            if cnb_target.is_file():
+                ci_cnb = json.loads(cnb_target.read_text(encoding="utf-8"))
+                if str(ci_cnb.get("platform") or "CNB").lower() != "github" and ci_cnb.get("issue_number"):
+                    post_cnb_result_comment(
+                        cnb_repo=args.cnb_repo,
+                        cnb_token=args.cnb_token,
+                        issue_number=ci_cnb["issue_number"],
+                        beacon=beacon,
+                        report=report,
+                        final_git_sha=final_sha,
+                        log_fn=lambda m, _k="info": print(m, flush=True),
+                    )
         print(f"<<< [REVEAL DONE] 已完成当期抽题明文揭晓公示：{out_dir}")
         return
+
+    assert_official_precommit_channel_ready(
+        match_seq=args.match_seq,
+        github_repo=args.github_repo,
+        cnb_token=args.cnb_token,
+        allow_offline_precommit=bool(args.allow_offline_precommit),
+    )
 
     api_key = os.environ.get("QIANLIMA_API_KEY", "").strip()
     if not api_key:

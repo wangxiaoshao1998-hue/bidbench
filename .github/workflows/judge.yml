@@ -546,9 +546,11 @@ jobs:
           fi
 
       - name: "[External Mirror · 独立外部公开仓库异地备份] 将本场完赛提交与证据标签同步镜像至独立 CNB 公开仓库"
+        continue-on-error: true
         env:
           CNB_MIRROR_TOKEN: ${{ secrets.CNB_MIRROR_TOKEN }}
           CNB_MIRROR_REPO: ${{ vars.CNB_MIRROR_REPO || 'bidbench2026/bidbench' }}
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR }}
         run: |
           if [ -z "${CNB_MIRROR_TOKEN}" ]; then
             echo "[NOTICE] 未配置 CNB_MIRROR_TOKEN Secret，跳过本轮自动异地镜像；建议在仓库 Secrets 中配置以启用双平台实时备份。"
@@ -567,10 +569,40 @@ jobs:
           MIRROR_URL="https://cnb.cool/${CNB_MIRROR_REPO}.git"
           SAFE_CID="$(echo "${CASE_ID:-case}" | tr -cd 'A-Za-z0-9._-')"
           MIRROR_TAG="mirror-match-${SAFE_CID}-run-${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}"
+          # 云端稀疏环境仅拉取了当场 LFS 原件（不含历史场次 LFS 缓存），先定向上传本场 LFS 对象再执行 --no-verify 镜像推送，杜绝第 #002 场起 git-lfs pre-push 误报缺历史对象
+          LFS_OIDS="$(INPUT_CASE_DIR="${INPUT_CASE_DIR}" python3 - <<'PY'
+          import hashlib, os
+          from pathlib import Path
+          cdir = Path(os.environ["INPUT_CASE_DIR"])
+          oids = set()
+          for sub in ("input", "submissions"):
+              d = cdir / sub
+              if not d.is_dir():
+                  continue
+              for fp in d.rglob("*"):
+                  if fp.is_file() and fp.stat().st_size >= 1024:
+                      data = fp.read_bytes()
+                      if not data[:45].startswith(b"version https://git-lfs.github.com/spec/v1"):
+                          oid = hashlib.sha256(data).hexdigest()
+                          obj_p = Path(".git/lfs/objects") / oid[:2] / oid[2:4] / oid
+                          obj_p.parent.mkdir(parents=True, exist_ok=True)
+                          if not obj_p.exists():
+                              obj_p.write_bytes(data)
+                          oids.add(oid)
+          print(" ".join(sorted(oids)))
+          PY
+          )"
+          if [ -n "${LFS_OIDS}" ]; then
+            # shellcheck disable=SC2086
+            GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${ASKPASS_SCRIPT}" git lfs push "${MIRROR_URL}" --object-id ${LFS_OIDS} || echo "::warning::CNB 副仓 LFS 对象同步出现非致命异常，继续推送提交记录"
+          fi
           git tag -f "${MIRROR_TAG}" HEAD
-          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${ASKPASS_SCRIPT}" git push "${MIRROR_URL}" HEAD:refs/heads/github-mirror-main
-          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${ASKPASS_SCRIPT}" git push "${MIRROR_URL}" "refs/tags/${MIRROR_TAG}"
-          echo "[EXTERNAL MIRROR VERIFIED] 已将本场完整提交与标签 ${MIRROR_TAG} 异地同步备份至 https://cnb.cool/${CNB_MIRROR_REPO} (branch: github-mirror-main)。"
+          if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${ASKPASS_SCRIPT}" git push --no-verify "${MIRROR_URL}" HEAD:refs/heads/github-mirror-main && \
+             GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${ASKPASS_SCRIPT}" git push --no-verify "${MIRROR_URL}" "refs/tags/${MIRROR_TAG}"; then
+            echo "[EXTERNAL MIRROR VERIFIED] 已将本场完整提交与标签 ${MIRROR_TAG} 异地同步备份至 https://cnb.cool/${CNB_MIRROR_REPO} (branch: github-mirror-main)。"
+          else
+            echo "::warning::CNB 副仓异地镜像推送未完成（主仓 GitHub Release 与 Sigstore Rekor 正式成绩不受影响）"
+          fi
 
       - name: "[Abort Receipt · 防隐瞒挑场次] 若起跑签章后中途异常或人工取消，生成不可抵赖的中止记录"
         if: (failure() || cancelled()) && env.START_ANCHOR_SEALED == 'true' && env.JUDGING_VERIFIED != 'true'

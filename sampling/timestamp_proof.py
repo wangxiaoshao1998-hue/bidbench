@@ -297,15 +297,14 @@ def git_commit_and_push_cnb(
     return sha
 
 
-def create_cnb_precommit_issue(
-    cnb_repo: str,
-    cnb_token: str,
+def _format_precommit_issue_title_and_body(
+    *,
+    repo_web_commit_url: str,
     commitment: dict[str, Any],
     git_sha: str,
     tsa_records: list[dict[str, Any]],
-    log_fn: Any = print,
-) -> dict[str, Any]:
-    """在未来 drand 期号开奖之前，向 CNB 创建公开封存 Issue，获取平台不可篡改服务器时间戳。"""
+    platform_label: str,
+) -> tuple[str, str]:
     td = commitment["target_date"]
     covered = commitment.get("covered_dates") or [td]
     date_desc = (
@@ -314,7 +313,8 @@ def create_cnb_precommit_issue(
         else f"`{covered[0]}` 至 `{covered[-1]}`（共 {len(covered)} 个自然日合池）"
     )
     rnd = commitment["target_round"]
-    title = f"【开奖前封存】{td} 候选池锁定（{commitment['pool_count']} 条 · 待开奖 drand #{rnd}）"
+    seq_prefix = f"【#{int(commitment['match_seq']):03d} 开奖前封存】" if commitment.get("match_seq") is not None else "【开奖前封存】"
+    title = f"{seq_prefix}{td} 候选池锁定（{commitment['pool_count']} 条 · 待开奖 drand #{rnd}）"
     tsa_lines = "\n".join(
         f"- **{r['provider']} RFC3161 公章**：`{r['stamped_at_utc']}`（文件 `{r['tsr_file']}`，验签 `{'OK' if r['verified_ok'] else 'WARN'}`）"
         for r in tsa_records
@@ -331,20 +331,135 @@ def create_cnb_precommit_issue(
         extra_v2_lines += (
             f"- **20 分钟发起截止 / 120 分钟结算截止**：`{commitment['launch_window_deadline_cst']}` / `{commitment['settlement_deadline_cst']}`\n"
         )
-
+    commit_line = (
+        f"- **仓库基准 Commit**：[`{git_sha[:12]}`]({repo_web_commit_url})\n"
+        if git_sha and repo_web_commit_url
+        else ""
+    )
     body = (
         f"### BidBench 公开抽题开奖前封存凭证（{td}）\n\n"
-        f"本 Issue 由自动化脚本在目标 `drand` 期号开奖**之前**自动提交，Issue 创建时间由腾讯 CNB 服务器生成且不可篡改。\n\n"
+        f"本 Issue 由自动化脚本在目标 `drand` 期号开奖**之前**自动提交，Issue 创建时间由 {platform_label} 官方服务器生成且公开可核验。\n\n"
         f"- **协议版本**：`{commitment['protocol_version']}`\n"
         f"{extra_v2_lines}"
         f"- **候选池覆盖区间**：{date_desc}\n"
         f"- **唯一公告总数**：`{commitment['pool_count']}` 条\n"
         f"- **`pool.csv` SHA-256**：`{commitment['pool_sha256']}`\n"
         f"- **复算脚本 `recheck.py` SHA-256**：`{commitment['script_sha256']}`\n"
-        f"- **仓库封存 Commit**：[`{git_sha[:12]}`](https://cnb.cool/{cnb_repo}/-/commit/{git_sha})\n"
+        f"{commit_line}"
         f"- **锁定的未来 drand 期号**：第 **`{rnd}`** 期（预计开奖北京时间 `{commitment['target_round_time_cst']}`）\n\n"
         f"#### 权威机构 RFC 3161 时间戳电子公章\n{tsa_lines}\n\n"
-        f"> 开奖与顺位验件（及交卷指纹锁定揭题）完成后，完整候选名单、盐值承诺与入选复核结论将自动追加在本 Issue 评论区。"
+        f"> 开奖与 5 家交卷指纹锁定揭题后，完整候选名单、盐值承诺与入选复核结论将自动追加在本 Issue 评论区。"
+    )
+    return title, body
+
+
+def create_github_precommit_issue(
+    github_repo: str,
+    commitment: dict[str, Any],
+    git_sha: str,
+    tsa_records: list[dict[str, Any]],
+    log_fn: Any = print,
+) -> dict[str, Any]:
+    """在未来 drand 期号开奖之前，通过本机已登录 gh CLI 向干净公开 GitHub 仓库创建封存承诺 Issue（任何外部观察者无需密钥即可调 GitHub 公共 API 核验服务器 created_at）。"""
+    env = _git_env()
+    commit_url = f"https://github.com/{github_repo}/commit/{git_sha}" if git_sha else ""
+    title, body = _format_precommit_issue_title_and_body(
+        repo_web_commit_url=commit_url,
+        commitment=commitment,
+        git_sha=git_sha,
+        tsa_records=tsa_records,
+        platform_label="GitHub",
+    )
+    api_ep = f"repos/{github_repo}/issues"
+    log_fn(f">>> gh api POST {api_ep} [创建 GitHub 开奖前封存公开 Issue]", "req")
+    proc = subprocess.run(
+        ["gh", "api", "--method", "POST", api_ep, "--input", "-"],
+        input=json.dumps({"title": title, "body": body}, ensure_ascii=False),
+        text=True,
+        env=env,
+        capture_output=True,
+        timeout=25,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"GitHub 开奖前封存 Issue 创建失败 ({github_repo}): {(proc.stderr or proc.stdout).strip()[:240]}")
+    data = json.loads(proc.stdout)
+    number = data.get("number")
+    created_at = str(data.get("created_at") or "")
+    created_unix = parse_iso_utc(created_at) if created_at else None
+    web_url = str(data.get("html_url") or f"https://github.com/{github_repo}/issues/{number}")
+    log_fn(f"<<< GitHub 公开封存 Issue #{number} 创建成功！服务器时间：{created_at} | {web_url}", "ok")
+    return {
+        "platform": "GitHub",
+        "repo": github_repo,
+        "issue_number": number,
+        "title": title,
+        "created_at": created_at,
+        "created_at_unix": created_unix,
+        "web_url": web_url,
+        "precommit_git_sha": git_sha,
+    }
+
+
+def post_github_result_comment(
+    github_repo: str,
+    issue_number: str | int,
+    beacon: dict[str, Any],
+    report: dict[str, Any],
+    final_git_sha: str = "",
+    log_fn: Any = print,
+) -> None:
+    """交卷指纹锁定揭题后，在原 GitHub 开奖前封存 Issue 下追加公开结果评论。"""
+    env = _git_env()
+    rows = "\n".join(
+        f"| 第{i}题 | #{s['rank']} | `{s['info_id']}` | {s.get('area_name', '')} | {s.get('category', '')} | {s['title']} |"
+        for i, s in enumerate(report.get("selected", []), 1)
+    )
+    commit_line = (
+        f"- **揭题归档 Commit**：[`{final_git_sha[:12]}`](https://github.com/{github_repo}/commit/{final_git_sha})\n"
+        if final_git_sha
+        else ""
+    )
+    td = report.get("target_date") or ""
+    body = (
+        f"### 交卷锁定揭题与顺位验件完成公示\n\n"
+        f"- **公开开奖期号**：`drand` 第 `{beacon['round']}` 期（`randomness = {beacon['randomness']}`）\n"
+        f"- **核验统计**：严格从顺位 `#1` 起共核验 `{report['inspected_count']}` 条，入选 `{report['selected_count']}` 题\n"
+        f"{commit_line}"
+        f"- **独立复算自检**：`python3 runs/{td}/recheck.py --online` 全项通过 ✅\n\n"
+        f"| 题号 | 顺位 | 千里马 ID | 地区 | 类型 | 项目标题 |\n"
+        f"|---|---:|---:|---|---|---|\n"
+        f"{rows}\n"
+    )
+    api_ep = f"repos/{github_repo}/issues/{issue_number}/comments"
+    proc = subprocess.run(
+        ["gh", "api", "--method", "POST", api_ep, "--input", "-"],
+        input=json.dumps({"body": body}, ensure_ascii=False),
+        text=True,
+        env=env,
+        capture_output=True,
+        timeout=25,
+    )
+    if proc.returncode == 0:
+        log_fn(f"<<< 已在 GitHub Issue #{issue_number} 追加最终揭题公示评论 ✅", "ok")
+    else:
+        log_fn(f"[WARN] GitHub Issue #{issue_number} 揭题评论追加失败：{(proc.stderr or proc.stdout).strip()[:200]}", "warn")
+
+
+def create_cnb_precommit_issue(
+    cnb_repo: str,
+    cnb_token: str,
+    commitment: dict[str, Any],
+    git_sha: str,
+    tsa_records: list[dict[str, Any]],
+    log_fn: Any = print,
+) -> dict[str, Any]:
+    """在未来 drand 期号开奖之前，向 CNB 创建公开封存 Issue，获取平台不可篡改服务器时间戳。"""
+    title, body = _format_precommit_issue_title_and_body(
+        repo_web_commit_url=f"https://cnb.cool/{cnb_repo}/-/commit/{git_sha}",
+        commitment=commitment,
+        git_sha=git_sha,
+        tsa_records=tsa_records,
+        platform_label="腾讯 CNB",
     )
 
     api_url = f"{CNB_API_BASE}/{cnb_repo}/-/issues"

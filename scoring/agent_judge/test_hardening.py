@@ -2894,37 +2894,277 @@ def test_v7_cross_model_blue_team_regressions() -> None:
         )
 
 
+def test_post_v7_runtime_nameerror_and_public_precommit_gates() -> None:
+    """跨模型终审 3 项工程补丁回归：
+    1. 全仓库 Python AST 作用域未定义变量扫描（零 NameError 盲区）+ 真实调用 preflight_local_gate6_codex_auth 跑穿 finally 分支；
+    2. 正式赛 (--match-seq >= 1) 强制要求开奖前公网登记承诺（禁止无 GitHub/CNB 时静默退化为仅存本地），且 GitHub 封存 Issue 支持外部零令牌联网复核；
+    3. judge.yml 外部副仓镜像步骤具备 continue-on-error 与定向 LFS + --no-verify 保护，绝不因副仓抖动冲毁主仓已生效成绩。
+    """
+    import ast
+    import builtins
+    import os
+    import sys as _sys
+
+    # 1. 全仓库 Python AST 作用域未定义符号硬门禁
+    builtin_names = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__package__"}
+
+    def _target_names(t: ast.AST) -> set[str]:
+        if isinstance(t, ast.Name):
+            return {t.id}
+        if isinstance(t, (ast.Tuple, ast.List)):
+            out_s: set[str] = set()
+            for e in t.elts:
+                out_s.update(_target_names(e))
+            return out_s
+        if isinstance(t, ast.Starred):
+            return _target_names(t.value)
+        return set()
+
+    def _collect_defs(node: ast.AST, stop_at_scopes: bool = True) -> set[str]:
+        names: set[str] = set()
+        for ch in ast.iter_child_nodes(node):
+            if stop_at_scopes and isinstance(
+                ch,
+                (
+                    ast.FunctionDef,
+                    ast.AsyncFunctionDef,
+                    ast.ClassDef,
+                    ast.Lambda,
+                    ast.ListComp,
+                    ast.SetComp,
+                    ast.DictComp,
+                    ast.GeneratorExp,
+                ),
+            ):
+                if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    names.add(ch.name)
+                continue
+            if isinstance(ch, ast.Name) and isinstance(ch.ctx, ast.Store):
+                names.add(ch.id)
+            elif isinstance(ch, ast.NamedExpr):
+                names.update(_target_names(ch.target))
+            elif isinstance(ch, ast.ExceptHandler) and ch.name:
+                names.add(ch.name)
+            elif isinstance(ch, (ast.Import, ast.ImportFrom)):
+                for alias in ch.names:
+                    names.add((alias.asname or alias.name).split(".")[0])
+            elif isinstance(ch, (ast.Global, ast.Nonlocal)):
+                names.update(ch.names)
+            names.update(_collect_defs(ch, stop_at_scopes=stop_at_scopes))
+        return names
+
+    def _scan_file_undefined(py_path: Path) -> list[tuple[int, str]]:
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+        undef: list[tuple[int, str]] = []
+
+        def _walk_scope(node: ast.AST, enclosing: set[str]) -> None:
+            loc = set()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+                    loc.add(a.arg)
+                if node.args.vararg:
+                    loc.add(node.args.vararg.arg)
+                if node.args.kwarg:
+                    loc.add(node.args.kwarg.arg)
+            loc.update(_collect_defs(node, stop_at_scopes=True))
+            vis = enclosing | loc
+
+            def _scan_single(ch: ast.AST, cur_vis: set[str]) -> None:
+                if isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for d_node in ch.decorator_list + ch.args.defaults + [d for d in ch.args.kw_defaults if d is not None]:
+                        _scan_single(d_node, cur_vis)
+                    _walk_scope(ch, cur_vis)
+                    return
+                if isinstance(ch, ast.ClassDef):
+                    for b_node in ch.bases + ch.keywords + ch.decorator_list:
+                        _scan_single(b_node, cur_vis)
+                    for cch in ast.iter_child_nodes(ch):
+                        if isinstance(cch, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                            _walk_scope(cch, cur_vis)
+                    return
+                if isinstance(ch, ast.Lambda):
+                    l_args = {a.arg for a in ch.args.posonlyargs + ch.args.args + ch.args.kwonlyargs}
+                    if ch.args.vararg:
+                        l_args.add(ch.args.vararg.arg)
+                    if ch.args.kwarg:
+                        l_args.add(ch.args.kwarg.arg)
+                    _scan_single(ch.body, cur_vis | l_args)
+                    return
+                if isinstance(ch, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+                    comp_vis = set(cur_vis)
+                    for gen in ch.generators:
+                        _scan_single(gen.iter, comp_vis)
+                        comp_vis.update(_target_names(gen.target))
+                        comp_vis.update(_collect_defs(gen, stop_at_scopes=False))
+                        for if_c in gen.ifs:
+                            _scan_single(if_c, comp_vis)
+                    if isinstance(ch, ast.DictComp):
+                        _scan_single(ch.key, comp_vis)
+                        _scan_single(ch.value, comp_vis)
+                    else:
+                        _scan_single(ch.elt, comp_vis)
+                    return
+                if isinstance(ch, ast.Name) and isinstance(ch.ctx, ast.Load):
+                    if ch.id not in cur_vis and ch.id not in builtin_names:
+                        undef.append((ch.lineno, ch.id))
+                for sub_ch in ast.iter_child_nodes(ch):
+                    _scan_single(sub_ch, cur_vis)
+
+            for top_ch in ast.iter_child_nodes(node):
+                _scan_single(top_ch, vis)
+
+        _walk_scope(tree, _collect_defs(tree, stop_at_scopes=True))
+        return undef
+
+    for scan_dir in ("sampling", "scoring", "web/data"):
+        d_p = REPO_ROOT / scan_dir
+        if not d_p.is_dir():
+            continue
+        for py_f in sorted(d_p.rglob("*.py")):
+            bad_names = _scan_file_undefined(py_f)
+            assert not bad_names, f"AST 检测到未定义变量引用 {py_f.relative_to(REPO_ROOT)}: {bad_names}"
+
+    # 2. judge.yml 外部副仓镜像步骤保护核验
+    wf_base = (
+        REPO_ROOT / ".github" / "workflows"
+        if (REPO_ROOT / ".github" / "workflows" / "judge.yml").is_file()
+        else REPO_ROOT / "scoring" / "agent_judge" / "workflows"
+    )
+    wf_j = (wf_base / "judge.yml").read_text(encoding="utf-8")
+    assert "continue-on-error: true" in wf_j and "git push --no-verify" in wf_j, "judge.yml 外部镜像步骤缺少容错隔离或 --no-verify 保护！"
+
+    # 3. 真实调用 preflight_local_gate6_codex_auth（跑穿 finally）+ 正式赛公网承诺硬门禁 + GitHub Issue 零令牌联网复核
+    if (REPO_ROOT / "sampling" / "run_daily_draw.py").is_file():
+        if str(REPO_ROOT / "sampling") not in _sys.path:
+            _sys.path.insert(0, str(REPO_ROOT / "sampling"))
+        import recheck as recheck_mod
+        import run_daily_draw as draw_mod
+        import scoring.agent_judge.orchestrator as orch_mod
+
+        orig_rcb = orch_mod.resolve_codex_bin
+        orig_rcp = orch_mod.run_codex_preflight
+        prev_ch_env = os.environ.get("CODEX_HOME")
+        os.environ["CODEX_HOME"] = "/tmp/bb_mock_codex_home"
+        try:
+            orch_mod.resolve_codex_bin = lambda: "/bin/echo"
+            orch_mod.run_codex_preflight = lambda _b, _m: "chatgpt_subscription"
+            draw_mod.preflight_local_gate6_codex_auth(model="gpt-6.2-astra", strict=True)
+            assert os.environ.get("CODEX_HOME") == "/tmp/bb_mock_codex_home", "preflight finally 未正确还原 CODEX_HOME！"
+        finally:
+            orch_mod.resolve_codex_bin = orig_rcb
+            orch_mod.run_codex_preflight = orig_rcp
+            if prev_ch_env is None:
+                os.environ.pop("CODEX_HOME", None)
+            else:
+                os.environ["CODEX_HOME"] = prev_ch_env
+
+        # 正式赛 (--match-seq=1) 若既无 gh 登录也无 CNB_TOKEN，必须当场报错阻断
+        blocked_no_pub = False
+        try:
+            draw_mod.assert_official_precommit_channel_ready(
+                match_seq=1,
+                github_repo="wangxiaoshao1998-hue/bidbench",
+                cnb_token="",
+                allow_offline_precommit=False,
+                gh_authed_fn=lambda: False,
+            )
+        except RuntimeError as exc_np:
+            blocked_no_pub = "公网承诺门禁阻断" in str(exc_np)
+        assert blocked_no_pub, "正式赛缺少公网承诺通道时未被阻断！"
+
+        # GitHub CLI 已登录（无 CNB_TOKEN）时正式赛正常放行
+        draw_mod.assert_official_precommit_channel_ready(
+            match_seq=1,
+            github_repo="wangxiaoshao1998-hue/bidbench",
+            cnb_token="",
+            allow_offline_precommit=False,
+            gh_authed_fn=lambda: True,
+        )
+
+        # recheck.verify_cnb_issue：正式场缺失 cnb-issue.json 必败；GitHub Issue 在无 CNB_TOKEN 环境下仍可联网核验
+        with tempfile.TemporaryDirectory() as td_rc:
+            b_rc = Path(td_rc)
+            c_mock = {
+                "match_seq": 1,
+                "pool_sha256": "11" * 32,
+                "salted_pool_commitment_sha256": "22" * 32,
+                "target_round": 999999,
+            }
+            missing_caught = False
+            try:
+                recheck_mod.verify_cnb_issue(b_rc, c_mock, round_ts=2000000000, online=False)
+            except ValueError as exc_mc:
+                missing_caught = "缺少开奖前公网登记凭证" in str(exc_mc)
+            assert missing_caught, "recheck.py 未拦截正式赛缺失开奖前公网登记凭证！"
+
+            (b_rc / "cnb-issue.json").write_text(
+                json.dumps(
+                    {
+                        "platform": "GitHub",
+                        "repo": "wangxiaoshao1998-hue/bidbench",
+                        "issue_number": 1,
+                        "created_at": "2026-12-11T09:00:00Z",
+                        "created_at_unix": 1999999950,
+                        "web_url": "https://github.com/wangxiaoshao1998-hue/bidbench/issues/1",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            orig_fj = recheck_mod.fetch_json
+            prev_cnb = os.environ.pop("CNB_TOKEN", None)
+            called_urls: list[str] = []
+            try:
+                def _mock_gh_api(u: str, headers=None):
+                    called_urls.append(u)
+                    return {
+                        "created_at": "2026-12-11T09:00:00Z",
+                        "body": f"salted: `{'22' * 32}`\nround: `999999`",
+                    }
+
+                recheck_mod.fetch_json = _mock_gh_api
+                recheck_mod.verify_cnb_issue(b_rc, c_mock, round_ts=2000000000, online=True)
+                assert called_urls == ["https://api.github.com/repos/wangxiaoshao1998-hue/bidbench/issues/1"], (
+                    f"未走免令牌 GitHub 公共 API 核验: {called_urls}"
+                )
+            finally:
+                recheck_mod.fetch_json = orig_fj
+                if prev_cnb is not None:
+                    os.environ["CNB_TOKEN"] = prev_cnb
+
+
 if __name__ == "__main__":
     test_quote_verifier_and_short_cell_quotes()
-    print("[PASS] 1/16 严格引文核验、短单元格精确引文与无引文占位语测试通过")
+    print("[PASS] 1/17 严格引文核验、短单元格精确引文与无引文占位语测试通过")
     test_derangement_has_zero_fixed_points()
-    print("[PASS] 2/16 无不动点双置换随机测试（100轮）通过")
+    print("[PASS] 2/17 无不动点双置换随机测试（100轮）通过")
     test_bijection_dq_rules_and_score_100_rounding()
-    print("[PASS] 3/16 评分项/否决项 1:1 双射校验、无法核验页保护与 100 分制折算测试通过")
+    print("[PASS] 3/17 评分项/否决项 1:1 双射校验、无法核验页保护与 100 分制折算测试通过")
     test_gbk_zip_filename_decoding()
-    print("[PASS] 4/16 Windows GBK .zip 中文附件解码测试通过")
+    print("[PASS] 4/17 Windows GBK .zip 中文附件解码测试通过")
     test_brand_redaction_precision_and_image_metadata_stripping()
-    print("[PASS] 5/16 品牌脱敏精度（工程词零误伤/占位符分离）与 PNG AIGC 元数据剥离测试通过")
+    print("[PASS] 5/17 品牌脱敏精度（工程词零误伤/占位符分离）与 PNG AIGC 元数据剥离测试通过")
     test_dark_table_header_white_text_and_page2_disclaimer()
-    print("[PASS] 6/16 深色表头白字保护、第 2 页表格免责声明切除与 #001 五份原件实测通过")
+    print("[PASS] 6/17 深色表头白字保护、第 2 页表格免责声明切除与 #001 五份原件实测通过")
     test_scrub_check_precision_and_device_auth_ban()
-    print("[PASS] 7/16 scrub-check 示例 JWT 零误杀、真实 OpenAI/GitHub 凭证拦截与禁用公网 device_auth 测试通过")
+    print("[PASS] 7/17 scrub-check 示例 JWT 零误杀、真实 OpenAI/GitHub 凭证拦截与禁用公网 device_auth 测试通过")
     test_balance_continuity_and_submissions_lock_gate()
-    print("[PASS] 8/16 连续场次号防吞场、喜鹊零免责、欠费免责拦截与 submissions-lock 双向核验测试通过")
+    print("[PASS] 8/17 连续场次号防吞场、喜鹊零免责、欠费免责拦截与 submissions-lock 双向核验测试通过")
     test_verify_bundle_catches_tampering_and_timestamp_import()
-    print("[PASS] 9/16 verify_run_bundle 调包厂商名/删空否决/篡改评分卡拦截与 timestamp_proof 回归测试通过")
+    print("[PASS] 9/17 verify_run_bundle 调包厂商名/删空否决/篡改评分卡拦截与 timestamp_proof 回归测试通过")
     test_opc_rels_and_libreoffice_compatibility()
-    print("[PASS] 10/16 OPC 关系清洗与 LibreOffice 中文渲染字库完整率测试通过")
+    print("[PASS] 10/17 OPC 关系清洗与 LibreOffice 中文渲染字库完整率测试通过")
     test_preflight_balance_redundancy_gate()
-    print("[PASS] 11/16 开赛前 5 家账号可用余额与登录态内部运营自检测试通过")
+    print("[PASS] 11/17 开赛前 5 家账号可用余额与登录态内部运营自检测试通过")
     test_v21_six_refinements_regression()
-    print("[PASS] 12/16 外部交叉审计 6 项精修（倒序无不动点双置换/摇摆翻盘复核/无法核验否决门禁/SKILL同步）测试通过")
+    print("[PASS] 12/17 外部交叉审计 6 项精修（倒序无不动点双置换/摇摆翻盘复核/无法核验否决门禁/SKILL同步）测试通过")
     test_v20_freeze_acceptance_suite()
-    print("[PASS] 13/16 v2.0 冻结终审验收（首轮防覆盖锁/超时0分同题比较/喜鹊零免责/外部挑战快照锁与造假隔离/直连配置防劫持）测试通过")
+    print("[PASS] 13/17 v2.0 冻结终审验收（首轮防覆盖锁/超时0分同题比较/喜鹊零免责/外部挑战快照锁与造假隔离/直连配置防劫持）测试通过")
     test_v6_draw_salted_recheck_twophase_seal_and_replay_block()
-    print("[PASS] 14/16 v6 全链路修复：晚揭题加盐承诺复算、两阶段锁表交卷防换稿与跨场证据包防重放测试通过")
+    print("[PASS] 14/17 v6 全链路修复：晚揭题加盐承诺复算、两阶段锁表交卷防换稿与跨场证据包防重放测试通过")
     test_v6_github_db_sync_zeroscore_and_challenge_sqlite_lock()
-    print("[PASS] 15/16 v6 全链路修复：GitHub->SQLite 超时0分/无分入库、6处字段对齐、未结场次兼容与挑战基线持久化落库测试通过")
+    print("[PASS] 15/17 v6 全链路修复：GitHub->SQLite 超时0分/无分入库、6处字段对齐、未结场次兼容与挑战基线持久化落库测试通过")
     test_v7_cross_model_blue_team_regressions()
-    print("[PASS] 16/16 v7 跨模型蓝军复审全量修复：Phase-A Rekor锚定、Run过滤、WS分片重组、DB防覆写、待核验徽章、全池去重与双端同口径测试通过")
-    print("[ALL HARDENING TESTS PASSED] 全部 16 组蓝军与 v2.0 全链路集成回归测试 100% 通过！")
+    print("[PASS] 16/17 v7 跨模型蓝军复审全量修复：Phase-A Rekor锚定、Run过滤、WS分片重组、DB防覆写、待核验徽章、全池去重与双端同口径测试通过")
+    test_post_v7_runtime_nameerror_and_public_precommit_gates()
+    print("[PASS] 17/17 终审3项补丁：全仓AST未定义符号零盲区、正式赛公网承诺强制门禁+GitHub零令牌核验及副仓镜像隔离测试通过")
+    print("[ALL HARDENING TESTS PASSED] 全部 17 组蓝军与 v2.0 全链路集成回归测试 100% 通过！")

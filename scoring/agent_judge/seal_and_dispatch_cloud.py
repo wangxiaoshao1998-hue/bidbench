@@ -348,6 +348,29 @@ def main() -> None:
                 f"feat(case-reveal): publish draw report, prelock export manifest & tender input for {res_a['case_rel']}",
                 branch=args.branch,
             )
+            # 若当期开奖前封存 Issue 建立在 GitHub 公开仓库上，自动在原封存 Issue 下追加带本次揭题 Commit 链接的明文公示评论
+            try:
+                cfg_rev = json.loads((args.case_dir.resolve() / "case-config.json").read_text(encoding="utf-8"))
+                dbatch_rev = str(cfg_rev.get("draw_batch") or "").strip()
+                runs_base_rev = (args.runs_root or (args.case_dir.resolve().parents[1] / "runs")).resolve()
+                iss_p = runs_base_rev / dbatch_rev / "cnb-issue.json" if dbatch_rev else None
+                if iss_p and iss_p.is_file():
+                    iss_obj = json.loads(iss_p.read_text(encoding="utf-8"))
+                    if str(iss_obj.get("platform") or "").lower() == "github" and iss_obj.get("issue_number"):
+                        sys.path.insert(0, str(REPO_ROOT / "sampling"))
+                        from timestamp_proof import post_github_result_comment  # type: ignore
+
+                        beacon_obj = json.loads((runs_base_rev / dbatch_rev / "beacon.json").read_text(encoding="utf-8"))
+                        rep_obj = json.loads((runs_base_rev / dbatch_rev / "selection-report.json").read_text(encoding="utf-8"))
+                        post_github_result_comment(
+                            github_repo=str(iss_obj.get("repo") or args.repo),
+                            issue_number=iss_obj["issue_number"],
+                            beacon=beacon_obj,
+                            report=rep_obj,
+                            final_git_sha=sha_a,
+                        )
+            except Exception as exc_gh_c:
+                print(f"[WARN] GitHub 开奖前封存 Issue 揭题评论追加跳过: {exc_gh_c}", file=sys.stderr)
             print(f"[PHASE-A PUSHED] commit={sha_a} -> dispatching lock-rubric.yml ...")
             _dispatch_and_wait_lock_rubric(args.repo, res_a["case_rel"], branch=args.branch)
             subprocess.run(
