@@ -81,7 +81,7 @@ env:
 jobs:
   blind-agent-judge:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 330
     steps:
       - name: Checkout exact public commit (without global LFS pull)
         uses: actions/checkout@v4

@@ -318,6 +318,43 @@ def make_derangement_pair(items: list[str], rng: secrets.SystemRandom) -> tuple[
     return perm_a, perm_b
 
 
+class QuotaExhaustedError(RuntimeError):
+    """订阅配额周期性耗尽或账户额度不足（非瞬时 RPM 限流，重试退避无法自愈，应立即快速失败止损）。"""
+
+
+DEFAULT_CODEX_TIMEOUT_SEC = int(os.environ.get("BIDBENCH_CODEX_TIMEOUT_SEC", "2700") or "2700")
+
+
+def _extract_jsonl_error_tail(events_path: Path, max_chars: int = 1200) -> str:
+    if not events_path.is_file():
+        return ""
+    msgs: list[str] = []
+    try:
+        tail_lines = events_path.read_text(encoding="utf-8", errors="ignore").splitlines()[-25:]
+        for ln in tail_lines:
+            ln_s = ln.strip()
+            if not ln_s.startswith("{"):
+                continue
+            try:
+                ev = json.loads(ln_s)
+            except Exception:
+                continue
+            ev_t = str(ev.get("type") or "")
+            if ev_t == "error" and ev.get("message"):
+                msgs.append(str(ev["message"]))
+            elif ev_t == "turn.failed":
+                err_obj = ev.get("error") or {}
+                if isinstance(err_obj, dict) and err_obj.get("message"):
+                    msgs.append(str(err_obj["message"]))
+    except Exception:
+        return ""
+    dedup: list[str] = []
+    for m in msgs:
+        if m not in dedup:
+            dedup.append(m)
+    return ("\n".join(dedup))[-max_chars:]
+
+
 def run_isolated_codex(
     *,
     codex_bin: str,
@@ -330,7 +367,7 @@ def run_isolated_codex(
     out_json_path: Path,
     events_log_path: Path,
     validator: Callable[[dict[str, Any]], None] | None = None,
-    timeout_sec: int = 1200,
+    timeout_sec: int = DEFAULT_CODEX_TIMEOUT_SEC,
     max_attempts: int = 6,
 ) -> dict[str, Any]:
     """在系统 /tmp 全新随机物理隔离目录中执行无状态只读 Codex 会话，带进程组超时清理、跨线程限流冷却与单会话校验自愈。"""
@@ -413,9 +450,23 @@ def run_isolated_codex(
                 elapsed = round(time.time() - t0, 2)
                 stderr_txt = tmp_stderr.read_text(encoding="utf-8", errors="ignore") if tmp_stderr.exists() else ""
                 if proc.returncode != 0 or not tmp_out_msg.exists():
-                    err_tail = stderr_txt[-2000:]
+                    jsonl_err = _extract_jsonl_error_tail(tmp_events)
+                    combined_err = (f"{jsonl_err}\n{stderr_txt}".strip() if jsonl_err else stderr_txt)[-2200:]
+                    low_comb = combined_err.lower()
+                    if any(
+                        qk in low_comb
+                        for qk in (
+                            "hit your usage limit",
+                            "purchase more credits",
+                            "insufficient_quota",
+                            "exceeded your current quota",
+                        )
+                    ):
+                        raise QuotaExhaustedError(
+                            f"[账户/订阅周期额度耗尽 · 立即熔断止损] (rc={proc.returncode}, elapsed={elapsed}s, log={events_log_path.name}):\n{combined_err}"
+                        )
                     raise RuntimeError(
-                        f"Codex 会话失败 (attempt={attempt}/{max_attempts}, rc={proc.returncode}, elapsed={elapsed}s, log={events_log_path.name}):\n{err_tail}"
+                        f"Codex 会话失败 (attempt={attempt}/{max_attempts}, rc={proc.returncode}, elapsed={elapsed}s, log={events_log_path.name}):\n{combined_err}"
                     )
                 raw_out = tmp_out_msg.read_text(encoding="utf-8").strip()
                 parsed = json.loads(raw_out)
@@ -444,6 +495,9 @@ def run_isolated_codex(
                 last_err = exc
                 if tmp_events.exists():
                     shutil.copy2(tmp_events, events_log_path)
+                if isinstance(exc, QuotaExhaustedError):
+                    print(f"    [FATAL] {exc}", flush=True)
+                    break
                 is_val_err = isinstance(exc, ValueError)
                 if is_val_err:
                     validation_failures += 1
