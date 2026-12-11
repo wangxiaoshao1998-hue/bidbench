@@ -393,7 +393,7 @@ jobs:
         id: attest_judge_start_1
         if: ${{ env.SKIP_AI_JUDGING != 'true' && !github.event.repository.private }}
         continue-on-error: true
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "start-anchor.json"
 
@@ -405,7 +405,7 @@ jobs:
         id: attest_judge_start_2
         if: ${{ env.SKIP_AI_JUDGING != 'true' && !github.event.repository.private && steps.attest_judge_start_1.outcome != 'success' }}
         continue-on-error: true
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "start-anchor.json"
 
@@ -415,7 +415,7 @@ jobs:
 
       - name: "[Lock 1B · 写入外部不可删账本] 将起跑锚点签入全球 Sigstore Rekor 账本 (final hard-gate attempt 3)"
         if: ${{ env.SKIP_AI_JUDGING != 'true' && !github.event.repository.private && steps.attest_judge_start_1.outcome != 'success' && steps.attest_judge_start_2.outcome != 'success' }}
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "start-anchor.json"
 
@@ -481,7 +481,7 @@ jobs:
         id: attest_judge_bundle_1
         if: ${{ env.SKIP_AI_JUDGING != 'true' && !github.event.repository.private }}
         continue-on-error: true
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "judging-evidence-bundle.tar.gz"
 
@@ -493,7 +493,7 @@ jobs:
         id: attest_judge_bundle_2
         if: ${{ env.SKIP_AI_JUDGING != 'true' && !github.event.repository.private && steps.attest_judge_bundle_1.outcome != 'success' }}
         continue-on-error: true
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "judging-evidence-bundle.tar.gz"
 
@@ -503,7 +503,7 @@ jobs:
 
       - name: Attest complete judging transcript & report bundle to Sigstore Rekor (final hard-gate attempt 3)
         if: ${{ env.SKIP_AI_JUDGING != 'true' && !github.event.repository.private && steps.attest_judge_bundle_1.outcome != 'success' && steps.attest_judge_bundle_2.outcome != 'success' }}
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "judging-evidence-bundle.tar.gz"
 
@@ -679,7 +679,7 @@ jobs:
         id: attest_judge_abort_1
         if: (failure() || cancelled()) && !github.event.repository.private && hashFiles('aborted-run-receipt.json') != ''
         continue-on-error: true
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "aborted-run-receipt.json"
 
@@ -689,7 +689,7 @@ jobs:
 
       - name: Attest aborted run receipt to Sigstore Rekor (attempt 2)
         if: (failure() || cancelled()) && !github.event.repository.private && hashFiles('aborted-run-receipt.json') != '' && steps.attest_judge_abort_1.outcome != 'success'
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "aborted-run-receipt.json"
 
