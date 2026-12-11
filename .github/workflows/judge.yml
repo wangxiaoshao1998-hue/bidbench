@@ -101,10 +101,10 @@ jobs:
           else
             RAW_TARGET=""
             if [ -n "${BEFORE_SHA}" ] && [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-              RAW_TARGET="$(git diff --name-only "${BEFORE_SHA}" "${AFTER_SHA}" | grep -E '^cases/[^/]+/submissions-lock\.json$' | tail -n 1 | xargs -r dirname)"
+              RAW_TARGET="$(git -c core.quotePath=false diff --name-only "${BEFORE_SHA}" "${AFTER_SHA}" | grep -E '^cases/[^/]+/submissions-lock\.json$' | tail -n 1 | xargs -r -I{} dirname "{}")"
             fi
             if [ -z "${RAW_TARGET}" ]; then
-              RAW_TARGET="$(git diff-tree --no-commit-id --name-only -r HEAD | grep -E '^cases/[^/]+/submissions-lock\.json$' | tail -n 1 | xargs -r dirname)"
+              RAW_TARGET="$(git -c core.quotePath=false diff-tree --no-commit-id --name-only -r HEAD | grep -E '^cases/[^/]+/submissions-lock\.json$' | tail -n 1 | xargs -r -I{} dirname "{}")"
             fi
           fi
           if [ -z "${RAW_TARGET}" ]; then
