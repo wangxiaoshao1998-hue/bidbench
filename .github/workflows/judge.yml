@@ -174,6 +174,7 @@ jobs:
           INPUT_JUDGE_MODEL: ${{ env.RESOLVED_JUDGE_MODEL }}
           INPUT_REASONING_EFFORT: ${{ env.RESOLVED_EFFORT }}
           INPUT_AMEND_ISSUE: ${{ inputs.amend_issue }}
+          INPUT_AMEND_REASON: ${{ inputs.amend_reason }}
         run: |
           python3 -u scoring/agent_judge/lock_submissions.py \
             --case-dir "${INPUT_CASE_DIR}" \
@@ -194,11 +195,30 @@ jobs:
 
           existing_sum_p = case_dir / "judge_v2_official" / "final_summary.json"
           amend_issue_raw = (os.environ.get("INPUT_AMEND_ISSUE") or "").strip()
+          amend_reason_raw = (os.environ.get("INPUT_AMEND_REASON") or "").strip()
+          if amend_issue_raw:
+              try:
+                  amend_issue_num = int(amend_issue_raw)
+              except ValueError as exc_ai:
+                  raise RuntimeError(f"[非法异议单号] amend_issue 必须为正整数，当前为 {amend_issue_raw!r}") from exc_ai
+              if amend_issue_num < 1:
+                  raise RuntimeError(f"[非法异议单号] amend_issue 必须 >= 1，当前为 {amend_issue_num}")
+              if not amend_reason_raw:
+                  raise RuntimeError("[缺少更正依据] 传入 amend_issue 时必须同时填写非空 amend_reason（避免跑完 40+ AI 会话后在发布阶段失败）！")
+              chk_iss = subprocess.run(
+                  ["gh", "issue", "view", str(amend_issue_num), "--repo", os.environ["GITHUB_REPOSITORY"], "--json", "number,state"],
+                  capture_output=True,
+                  text=True,
+              )
+              if chk_iss.returncode != 0:
+                  raise RuntimeError(
+                      f"[异议 Issue 不存在] 公开仓库 {os.environ['GITHUB_REPOSITORY']} 未查到 Issue #{amend_issue_num}: {chk_iss.stderr.strip()}"
+                  )
           if existing_sum_p.is_file():
               ex_s = json.loads(existing_sum_p.read_text(encoding="utf-8"))
-              if ex_s.get("schema") == "bidbench.agent_judge.v2.hardened" and not amend_issue_raw:
+              if ex_s.get("schema") == "bidbench.agent_judge.v2.hardened" and (not amend_issue_raw or not amend_reason_raw):
                   raise RuntimeError(
-                      f"[首轮有效成绩已锁定] {case_dir.name} 已存在正式完赛成绩，禁止无公开异议单号重复调起 AI 评标！"
+                      f"[首轮有效成绩已锁定] {case_dir.name} 已存在正式完赛成绩，禁止无公开异议单号及核实依据重复调起 AI 评标！"
                       "若仅需重发已有签名包，请使用 republish_release_tag。"
                   )
 
@@ -276,14 +296,48 @@ jobs:
                       raise RuntimeError(
                           f"本场招标包哈希 ({combined_tender_sha}) != 云端锁表时刻招标包哈希 ({rel_anc['tender_bundle_sha256']})！"
                       )
-                  print(f"[PRELOCK ANCHOR VERIFIED] locked_rubric_v2.json 与云端 Release {prelock_rel_tag} 及 Rekor 源码指纹 100% 吻合。")
+                  rubric_lock_timing = str(cfg.get("rubric_lock_timing") or "late_reveal_after_exports").strip()
+                  anc_raw_manifest_sha = rel_anc.get("raw_exports_manifest_sha256")
+                  anc_sub_digests = rel_anc.get("prelock_submission_digests") or {}
+                  if rubric_lock_timing != "pre_generation":
+                      if not anc_raw_manifest_sha or not anc_sub_digests:
+                          raise RuntimeError(
+                              f"[防锁表后换卷拦截] 正式晚揭题场次云端锁表 Rekor 锚点 {prelock_rel_tag} 缺少 raw_exports_manifest_sha256 或 prelock_submission_digests！"
+                          )
+                  if anc_raw_manifest_sha:
+                      local_rm_p = case_dir / "raw-exports-manifest.json"
+                      if not local_rm_p.is_file():
+                          raise RuntimeError("[防锁表后换卷拦截] 工作区缺少 raw-exports-manifest.json！")
+                      actual_rm_sha = hashlib.sha256(local_rm_p.read_bytes()).hexdigest()
+                      if actual_rm_sha != anc_raw_manifest_sha:
+                          raise RuntimeError(
+                              f"[防锁表后换卷拦截] raw-exports-manifest.json 已被锁表后篡改: 当前 {actual_rm_sha} != Rekor 锁表前锚点 {anc_raw_manifest_sha}！"
+                          )
+                      sl_cur = json.loads((case_dir / "submissions-lock.json").read_text(encoding="utf-8"))
+                      if sl_cur.get("raw_exports_manifest_sha256") != anc_raw_manifest_sha:
+                          raise RuntimeError(
+                              f"[防锁表后换卷拦截] submissions-lock.json 记录的快照指纹 ({sl_cur.get('raw_exports_manifest_sha256')}) != Rekor 锁表前锚点 ({anc_raw_manifest_sha})！"
+                          )
+                      sl_by_id = {str(e.get("id") or ""): e for e in (sl_cur.get("entries") or [])}
+                      if set(sl_by_id.keys()) != set(anc_sub_digests.keys()):
+                          raise RuntimeError(
+                              f"[防锁表后换卷拦截] 交卷名单 ({sorted(sl_by_id.keys())}) != Rekor 锁表前锚点名单 ({sorted(anc_sub_digests.keys())})！"
+                          )
+                      for vid_chk, exp_d in anc_sub_digests.items():
+                          got_d = sl_by_id[vid_chk]
+                          for field_k in ("generation_status", "submission_file", "byte_size", "sha256"):
+                              if got_d.get(field_k) != exp_d.get(field_k):
+                                  raise RuntimeError(
+                                      f"[防锁表后换卷拦截] 参评方 {vid_chk} 的 {field_k} ({got_d.get(field_k)}) != 云端锁表前 Rekor 锚点 ({exp_d.get(field_k)})！"
+                                  )
+                  print(f"[PRELOCK ANCHOR VERIFIED] locked_rubric_v2.json 与五家锁表前导出指纹均与云端 Release {prelock_rel_tag} 及 Rekor 源码指纹 100% 吻合。")
 
           files_sha = {}
           for p in sorted(case_dir.rglob("*")):
               if p.is_file() and (
                   "input/" in p.as_posix()
                   or "submissions/" in p.as_posix()
-                  or p.name in {"case-config.json", "locked_rubric_v2.json", "rubric_prelock_commitment.json", "submissions-lock.json"}
+                  or p.name in {"case-config.json", "raw-exports-manifest.json", "locked_rubric_v2.json", "rubric_prelock_commitment.json", "submissions-lock.json"}
               ):
                   files_sha[p.relative_to(case_dir).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
 
@@ -459,6 +513,7 @@ jobs:
           for attempt in 1 2 3 4 5; do
             git fetch origin "${BRANCH_NAME}"
             git reset --hard "origin/${BRANCH_NAME}"
+            git lfs pull --include="${CLEAN_DIR}/input/**,${CLEAN_DIR}/input/*,${CLEAN_DIR}/submissions/**,${CLEAN_DIR}/submissions/*" --exclude="**/videos/**"
             python3 -u scoring/agent_judge/publish_verified_run.py \
               --case-dir "${CLEAN_DIR}" \
               --out-dir "${STAGE_OUT}" \
@@ -489,6 +544,33 @@ jobs:
             echo "[FATAL] git push 重试 5 次仍失败！" >&2
             exit 1
           fi
+
+      - name: "[External Mirror · 独立外部公开仓库异地备份] 将本场完赛提交与证据标签同步镜像至独立 CNB 公开仓库"
+        env:
+          CNB_MIRROR_TOKEN: ${{ secrets.CNB_MIRROR_TOKEN }}
+          CNB_MIRROR_REPO: ${{ vars.CNB_MIRROR_REPO || 'bidbench2026/bidbench' }}
+        run: |
+          if [ -z "${CNB_MIRROR_TOKEN}" ]; then
+            echo "[NOTICE] 未配置 CNB_MIRROR_TOKEN Secret，跳过本轮自动异地镜像；建议在仓库 Secrets 中配置以启用双平台实时备份。"
+            exit 0
+          fi
+          ASKPASS_SCRIPT="$(mktemp /dev/shm/bb_cnb_askpass_XXXXXX.sh)"
+          chmod 700 "${ASKPASS_SCRIPT}"
+          cat > "${ASKPASS_SCRIPT}" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) echo "cnb" ;;
+            *) printf '%s\n' "${CNB_MIRROR_TOKEN}" ;;
+          esac
+          EOF
+          trap 'shred -u "${ASKPASS_SCRIPT}" 2>/dev/null || rm -f "${ASKPASS_SCRIPT}"' EXIT
+          MIRROR_URL="https://cnb.cool/${CNB_MIRROR_REPO}.git"
+          SAFE_CID="$(echo "${CASE_ID:-case}" | tr -cd 'A-Za-z0-9._-')"
+          MIRROR_TAG="mirror-match-${SAFE_CID}-run-${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}"
+          git tag -f "${MIRROR_TAG}" HEAD
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${ASKPASS_SCRIPT}" git push "${MIRROR_URL}" HEAD:refs/heads/github-mirror-main
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${ASKPASS_SCRIPT}" git push "${MIRROR_URL}" "refs/tags/${MIRROR_TAG}"
+          echo "[EXTERNAL MIRROR VERIFIED] 已将本场完整提交与标签 ${MIRROR_TAG} 异地同步备份至 https://cnb.cool/${CNB_MIRROR_REPO} (branch: github-mirror-main)。"
 
       - name: "[Abort Receipt · 防隐瞒挑场次] 若起跑签章后中途异常或人工取消，生成不可抵赖的中止记录"
         if: (failure() || cancelled()) && env.START_ANCHOR_SEALED == 'true' && env.JUDGING_VERIFIED != 'true'

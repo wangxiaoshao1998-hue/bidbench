@@ -526,7 +526,9 @@ def verify_bundle(
             hi_sc, hi_m = clusters_v[c_idx]
             lo_sc, lo_m = clusters_v[c_idx + 1]
             gap_v = round(hi_sc - lo_sc, 2)
-            swing_v = compute_pair_swing_amplitude_100(hi_m, lo_m, s2_by_aid, r_fin_by_aid, locked_rubric)
+            swing_v = compute_pair_swing_amplitude_100(
+                hi_m, lo_m, s2_by_aid, r_fin_by_aid, locked_rubric, common_denom=common_denom_v
+            )
             if gap_v > 0 and (gap_v <= expected_disp_th or swing_v >= gap_v) and all(a in r_fin_by_aid for a in hi_m + lo_m):
                 diff_iids = collect_disputed_item_ids_for_pair(hi_m + lo_m, non_peer_iids, s2_by_aid, r_fin_by_aid)
                 if diff_iids:

@@ -168,6 +168,52 @@ jobs:
                   if att.get("downloaded") and att.get("sha256") and att["sha256"] not in input_sha_set:
                       raise RuntimeError(f"中签附属附件 {att.get('file_name')} ({att['sha256']}) 漏拷入 {case_dir}/input！")
 
+          # 硬门禁 2B (v2.0 晚揭题防锁表后换卷铁律):
+          # 在零参评 .docx 盲提表前，强制将 Phase A 推送的纯指纹清单 raw-exports-manifest.json 锚定写入 Rekor 起点账本，
+          # 彻底杜绝「看到云端 locked_rubric_v2.json 后偷换 xique.docx 再覆写本地清单」的攻击路径！
+          rubric_lock_timing = str(cfg.get("rubric_lock_timing") or "late_reveal_after_exports").strip()
+          raw_manifest_p = case_dir / "raw-exports-manifest.json"
+          raw_exports_manifest_sha256 = None
+          prelock_submission_digests = {}
+          if season_track != "pilot_calibration_v0" and rubric_lock_timing != "pre_generation":
+              if not raw_manifest_p.is_file():
+                  raise FileNotFoundError(
+                      f"[晚揭题防换卷硬门禁] 正式赛季晚揭题场次在云端锁表前必须先提交纯指纹清单 {case_dir}/raw-exports-manifest.json "
+                      "（不含 .docx 成稿，确保在提表前将五家导出 SHA-256 永久钉死在 Sigstore Rekor 中）！"
+                  )
+          if raw_manifest_p.is_file():
+              raw_m = json.loads(raw_manifest_p.read_text(encoding="utf-8"))
+              if str(raw_m.get("case_id") or "") != case_id:
+                  raise RuntimeError(
+                      f"raw-exports-manifest.json case_id ({raw_m.get('case_id')}) != case-config.json ({case_id})！"
+                  )
+              if raw_m.get("tender_sha256") and raw_m["tender_sha256"] != combined_tender_sha:
+                  raise RuntimeError(
+                      f"raw-exports-manifest.json tender_sha256 ({raw_m['tender_sha256']}) != input/ ({combined_tender_sha})！"
+                  )
+              entries_rm = raw_m.get("entries") or []
+              if season_track != "pilot_calibration_v0":
+                  rm_ids = {str(e.get("id") or "") for e in entries_rm}
+                  req_ids = {"xique", "lianqi", "taitoubiao", "xiaoxiao", "zblh"}
+                  if rm_ids != req_ids:
+                      raise RuntimeError(
+                          f"raw-exports-manifest.json 必须完整覆盖 5 家标准参评产品 {sorted(req_ids)}，当前为 {sorted(rm_ids)}！"
+                      )
+              for ent_rm in entries_rm:
+                  vid_rm = str(ent_rm.get("id") or "").strip()
+                  st_rm = str(ent_rm.get("generation_status") or "completed")
+                  if st_rm == "completed" and (not ent_rm.get("sha256") or int(ent_rm.get("byte_size") or 0) < 1024):
+                      raise RuntimeError(
+                          f"raw-exports-manifest.json 中参评方 {vid_rm} 状态为 completed 但缺少合法 sha256 或字节数！"
+                      )
+                  prelock_submission_digests[vid_rm] = {
+                      "generation_status": st_rm,
+                      "submission_file": str(ent_rm.get("submission_file") or ""),
+                      "byte_size": int(ent_rm.get("byte_size") or 0),
+                      "sha256": ent_rm.get("sha256"),
+                  }
+              raw_exports_manifest_sha256 = hashlib.sha256(raw_manifest_p.read_bytes()).hexdigest()
+
           codex_ver = subprocess.check_output(["codex", "--version"], text=True).strip()
           safe_cid = re.sub(r"[^A-Za-z0-9._-]+", "", case_id) or "case"
           prelock_rel_tag = f"prelock-{safe_cid}-run-{os.environ['GITHUB_RUN_ID']}-a{os.environ['GITHUB_RUN_ATTEMPT']}"
@@ -182,12 +228,15 @@ jobs:
               "prelock_release_tag": prelock_rel_tag,
               "case_id": case_id,
               "case_dir": os.environ["INPUT_CASE_DIR"],
+              "rubric_lock_timing": rubric_lock_timing,
               "judge_model": os.environ["INPUT_JUDGE_MODEL"],
               "reasoning_effort": os.environ["INPUT_REASONING_EFFORT"],
               "min_tech_max_gate": float(os.environ["INPUT_MIN_TECH_MAX"]),
               "codex_version": codex_ver,
               "zero_submissions_present_at_lock_time": True,
               "existing_submission_filenames": [],
+              "raw_exports_manifest_sha256": raw_exports_manifest_sha256,
+              "prelock_submission_digests": prelock_submission_digests,
               "skill_sha256": hashlib.sha256(Path("scoring/agent_judge/SKILL.md").read_bytes()).hexdigest(),
               "orchestrator_sha256": hashlib.sha256(Path("scoring/agent_judge/orchestrator.py").read_bytes()).hexdigest(),
               "tender_bundle_sha256": combined_tender_sha,
@@ -240,7 +289,7 @@ jobs:
 
       - name: 凭证零泄漏扫描与锁定评分表打包公证
         env:
-          INPUT_CASE_DIR: ${{ inputs.case_dir }}
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR || inputs.case_dir }}
         run: |
           cp prelock-start-anchor.json rubric_lock_output/prelock-start-anchor.json
           python3 - <<'PY'
@@ -268,6 +317,9 @@ jobs:
              rubric_lock_output/stage_outputs/stage1_*.json \
              rubric_lock_output/stage_outputs/stage1_*.md \
              rubric_bundle/
+          if [ -f "${INPUT_CASE_DIR}/raw-exports-manifest.json" ]; then
+            cp "${INPUT_CASE_DIR}/raw-exports-manifest.json" rubric_bundle/raw-exports-manifest.json
+          fi
           cp -R rubric_lock_output/logs rubric_bundle/logs
           python3 -u scoring/agent_judge/codex_sub_helper.py scrub-check --dir "rubric_bundle"
           tar -czf rubric-prelock-bundle.tar.gz -C rubric_bundle .
@@ -345,7 +397,7 @@ jobs:
       - name: "[Gate-6 Skip / Abort Receipt] 若未过门槛 6 或锁表中途异常，签发公开跳过/中止凭据"
         if: (failure() || cancelled()) && env.PRELOCK_ANCHOR_SEALED == 'true' && env.PRELOCK_VERIFIED != 'true'
         env:
-          INPUT_CASE_DIR: ${{ inputs.case_dir }}
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR || inputs.case_dir }}
           INPUT_MIN_TECH_MAX: ${{ inputs.min_tech_max }}
         run: |
           python3 - <<'PY'

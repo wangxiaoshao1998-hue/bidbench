@@ -800,8 +800,12 @@ def compute_pair_swing_amplitude_100(
     stage2_by_aid: dict[str, dict[str, Any]],
     stage3_final_by_aid: dict[str, dict[str, Any]],
     locked_rubric: dict[str, Any],
+    *,
+    common_denom: float | None = None,
 ) -> float:
-    """按第五.5条计算相邻两簇在初评(Stage 2)与复核定分(Stage 3)间实际发生过分值变动的非排位条款最大观测波动幅度之和（折算百分制）。"""
+    """按第五.5条计算相邻两簇在初评(Stage 2)与复核定分(Stage 3)间实际发生过分值变动的非排位条款最大观测波动幅度之和（折算百分制）。
+    当传入同场对称公共分母 `common_denom` 时，严格按公共分母折算以与正式得分分母保持一致。
+    """
     tech_max = float(locked_rubric.get("scorable_technical_max_score") or 0.0)
     if tech_max <= 0:
         return 0.0
@@ -820,8 +824,11 @@ def compute_pair_swing_amplitude_100(
         s2_map = {x["item_id"]: x for x in s2_obj.get("item_evaluations", [])}
         s3_list = s3_obj.get("final_item_evaluations", [])
         s3_map = {x["item_id"]: x for x in s3_list}
-        _, eff_max = compute_item_weighted_total(s3_list, locked_rubric)
-        denom = eff_max if eff_max > 0 else tech_max
+        if common_denom is not None and common_denom > 0:
+            denom = float(common_denom)
+        else:
+            _, eff_max = compute_item_weighted_total(s3_list, locked_rubric)
+            denom = eff_max if eff_max > 0 else tech_max
         if denom <= 0:
             return 0.0
         raw_swing = 0.0
@@ -2184,7 +2191,7 @@ def run_pipeline(
         lo_sc, lo_members = clusters[c_idx + 1]
         gap = round(hi_sc - lo_sc, 2)
         pair_swing_100 = compute_pair_swing_amplitude_100(
-            hi_members, lo_members, stage2_results, stage3_final, locked_rubric
+            hi_members, lo_members, stage2_results, stage3_final, locked_rubric, common_denom=common_denom
         )
         if gap > 0 and (gap <= dispute_threshold or pair_swing_100 >= gap):
             involved_aids = hi_members + lo_members
@@ -2741,8 +2748,18 @@ def build_section6_markdown_report(
         for dp in dispute_records:
             hi_lbl = "、".join(label_of(a) for a in dp["upper_cluster"])
             lo_lbl = "、".join(label_of(a) for a in dp["lower_cluster"])
+            dp_gap = float(dp["total_score_gap"])
+            dp_th = float(dp["threshold"])
+            dp_sw = dp.get("observed_swing_amplitude_100")
+            if dp_gap <= dp_th:
+                trig_desc = f"总分差 `{dp['total_score_gap']}` 分 <= 近分阈值 `{dp['threshold']}` 分"
+            else:
+                trig_desc = (
+                    f"总分差 `{dp['total_score_gap']}` 分 <= 争议项历史摇摆幅度 `{dp_sw}` 分"
+                    f"（高于常规近分阈值 `{dp['threshold']}` 分，按翻盘摆幅触发复核）"
+                )
             out.append(
-                f"- **[临界分差争议复核]** `{hi_lbl}` vs `{lo_lbl}`（总分差 `{dp['total_score_gap']}` 分 <= 阈值 `{dp['threshold']}` 分，"
+                f"- **[临界分差争议复核]** `{hi_lbl}` vs `{lo_lbl}`（{trig_desc}，"
                 f"争议条款 `{dp['disputed_item_ids']}`）：原争议项小计 `{dp['original_disputed_subtotal']}`，"
                 f"更换新盲号独立复核小计 `{dp['recheck_disputed_subtotal']}` → **结论：{dp['conclusion']}**。"
             )

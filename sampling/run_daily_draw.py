@@ -512,12 +512,10 @@ def run_pipeline(args: argparse.Namespace, api_key: str, out_dir: Path, state: L
         salted_pool_commitment_sha256 = sha256_bytes(f"{pool_salt_hex}|{pool_sha}".encode("ascii"))
         launch_deadline_unix = round_ts + 20 * 60
         settlement_deadline_unix = launch_deadline_unix + 120 * 60
-        try:
-            judge_git_commit_sha = subprocess.check_output(
-                ["git", "rev-parse", "HEAD"], cwd=HERE.parent, text=True
-            ).strip()
-        except Exception:
-            judge_git_commit_sha = "uncommitted"
+        judge_git_commit_sha = resolve_public_judge_commit_sha(
+            github_repo=getattr(args, "github_repo", "wangxiaoshao1998-hue/bidbench"),
+            explicit_sha=getattr(args, "judge_commit_sha", None),
+        )
 
         commitment = {
             "protocol_version": PROTOCOL_VERSION,
@@ -1138,6 +1136,13 @@ def run_local_gate6_precheck(
         )
         if sp.returncode == 0:
             log_fn(f"<<< [云端令牌同步] 本地 Codex 令牌已刷新，已自动同步最新 CODEX_AUTH_JSON_B64 至 {gh_repo_sync} ✅", "ok")
+        else:
+            err_msg = (sp.stderr or sp.stdout or "").strip()[:240]
+            log_fn(
+                f"<<< [云端令牌同步失败 · 高危告警] 本地 Codex 令牌已刷新但写入 {gh_repo_sync} Secret 失败 (rc={sp.returncode}): {err_msg}；"
+                "请立即手动同步最新 auth.json 至 CODEX_AUTH_JSON_B64 防止云端单次 refresh_token 失效！",
+                "warn",
+            )
 
     try:
         try:
@@ -1201,8 +1206,102 @@ def run_local_gate6_precheck(
     finally:
         try:
             _maybe_sync_rotated_local_auth_to_github()
-        except Exception:
-            pass
+        except Exception as exc_sync:
+            log_fn(f"[WARN] 本地 Codex 刷新令牌同步检查异常：{exc_sync}", "warn")
+
+
+def resolve_public_judge_commit_sha(
+    *,
+    github_repo: str = "wangxiaoshao1998-hue/bidbench",
+    explicit_sha: str | None = None,
+    branch: str = "main",
+) -> str:
+    """获取开奖前公开承诺应绑定的公开评标仓库 Commit SHA（杜绝写入本地脏工作树私有 Commit）。"""
+    if explicit_sha:
+        clean = explicit_sha.strip()
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", clean):
+            raise ValueError(f"--judge-commit-sha 必须为 40 位完整 Git Commit SHA，当前为: {clean!r}")
+        return clean.lower()
+
+    gh_repo = (github_repo or "").strip()
+    if gh_repo:
+        remote_url = f"https://github.com/{gh_repo}.git"
+        res = subprocess.run(
+            ["git", "ls-remote", remote_url, f"refs/heads/{branch}"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            sha = res.stdout.strip().split()[0]
+            if re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+                return sha.lower()
+        raise RuntimeError(
+            f"[公开评委版本锚定失败] 无法从公开仓库 {remote_url} 读取 refs/heads/{branch} 的最新 Commit SHA "
+            f"(rc={res.returncode}, err={res.stderr.strip()})；禁止回退写入未同步的本地脏仓库 Commit！"
+            "如离线演练请显式传入 --judge-commit-sha <40位公开Commit>。"
+        )
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE.parent, text=True).strip()
+
+
+def preflight_local_gate6_codex_auth(*, model: str, strict: bool) -> None:
+    """在发布 CNB 开奖前承诺 Issue 之前预检本机 Codex 订阅连通性（防止单次 OAuth 令牌失效导致开奖后中途流产）。"""
+    repo_root = HERE.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    try:
+        from scoring.agent_judge.orchestrator import resolve_codex_bin, run_codex_preflight
+    except Exception as exc_imp:
+        if strict:
+            raise RuntimeError(f"无法加载本机门槛 6 预检依赖：{exc_imp}") from exc_imp
+        return
+
+    dedicated_cloud_home = (Path.home() / ".bidbench_codex_sub").resolve()
+    default_local_auth = Path.home() / ".codex" / "auth.json"
+    init_sha = (
+        sha256_bytes(default_local_auth.read_bytes())
+        if (not dedicated_cloud_home.exists() and default_local_auth.is_file())
+        else ""
+    )
+    prev_ch = os.environ.get("CODEX_HOME")
+    if prev_ch and Path(prev_ch).expanduser().resolve() == dedicated_cloud_home:
+        os.environ.pop("CODEX_HOME", None)
+    try:
+        c_bin = resolve_codex_bin()
+        run_codex_preflight(c_bin, model)
+        print(f"[PRE-COMMIT CODEX PREFLIGHT PASSED] 本机门槛 6 预检模型 {model} 认证与沙盒连通正常 ✅", flush=True)
+        if init_sha and default_local_auth.is_file():
+            cur_raw = default_local_auth.read_bytes()
+            if sha256_bytes(cur_raw) != init_sha:
+                import base64 as _b64
+
+                gh_repo_sync = os.environ.get("BIDBENCH_GITHUB_REPO", "wangxiaoshao1998-hue/bidbench").strip()
+                if gh_repo_sync:
+                    env_gh = dict(os.environ)
+                    env_gh["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + env_gh.get("PATH", "")
+                    sp = subprocess.run(
+                        ["gh", "secret", "set", "CODEX_AUTH_JSON_B64", "--repo", gh_repo_sync],
+                        input=_b64.b64encode(cur_raw).decode("ascii"),
+                        text=True,
+                        env=env_gh,
+                        capture_output=True,
+                        timeout=30,
+                    )
+                    if sp.returncode != 0:
+                        raise RuntimeError(
+                            f"本机 Codex 令牌已在开奖前预检时刷新，但同步至 {gh_repo_sync} Secret 失败: {(sp.stderr or sp.stdout).strip()}"
+                        )
+                    print(f"[PRE-COMMIT CODEX SYNC] 已同步刷新后的 CODEX_AUTH_JSON_B64 至 {gh_repo_sync} ✅", flush=True)
+    except Exception as exc_pf:
+        if strict:
+            raise RuntimeError(
+                f"[开奖前阻断 · 本机 Codex 认证预检未通过] {exc_pf}（请先执行 `codex login` 刷新登录态并同步至 GitHub Secret，"
+                "或传 --local-gate6 skip 跳过本地预检；已阻止在鉴权异常状态下发布公证承诺！）"
+            ) from exc_pf
+        print(f"[WARN] 本机 Codex 预检未通过（auto 模式将延后至云端核验门槛 6）：{exc_pf}", flush=True)
+    finally:
+        if prev_ch is not None:
+            os.environ["CODEX_HOME"] = prev_ch
         if prev_codex_home is not None:
             os.environ["CODEX_HOME"] = prev_codex_home
 
@@ -1254,6 +1353,11 @@ def resume_after_gate6_skip(
     skip_info_id: int | None = None,
     cnb_repo: str = DEFAULT_CNB_REPO,
     cnb_token: str = "",
+    local_gate6: str = "require",
+    min_tech_max: float = 30.0,
+    gate6_model: str = "gpt-6.2-astra",
+    gate6_effort: str = "max",
+    reveal_immediately: bool = False,
 ) -> None:
     """当已入选项目在云端开写前双盲锁表（lock-rubric.yml）中未通过门槛 6（可评纯技术满分 < 30 分）时，
     基于原封存 commitment.json / pool.csv / beacon.json 严格从下一顺位继续验件，零重摇号、零跳号。"""
@@ -1522,6 +1626,35 @@ def resume_after_gate6_skip(
                 except Exception:
                     pass
 
+        if verdict == "入选" and local_gate6 != "skip":
+            downloaded_for_g6 = [
+                out_dir / str(a["local_relpath"])
+                for a in att_records
+                if a.get("downloaded") and a.get("local_relpath") and (out_dir / str(a["local_relpath"])).is_file()
+            ]
+            if not downloaded_for_g6 and local_path.is_file():
+                downloaded_for_g6 = [local_path]
+            g6_ok, g6_score, g6_msg = run_local_gate6_precheck(
+                info_id=pid,
+                title=title,
+                purchasing_unit=purchasing_unit,
+                downloaded_files=downloaded_for_g6,
+                min_tech_max=min_tech_max,
+                model=gate6_model,
+                effort=gate6_effort,
+                strict=(local_gate6 == "require"),
+                log_fn=state.log,
+            )
+            if g6_ok is False:
+                verdict = "跳过"
+                inspection["gates"]["gate6_scorable_tech_floor"] = False
+                inspection["evidence"]["gate6_scorable_tech_max"] = g6_score
+                reason = f"未满足门槛6（开写前本地双盲预检未通过：{g6_msg}）"
+            elif g6_ok is True:
+                inspection["gates"]["gate6_scorable_tech_floor"] = True
+                inspection["evidence"]["gate6_scorable_tech_max"] = g6_score
+                reason = f"{reason}；{g6_msg}"
+
         rec = {
             "rank": rank,
             "info_id": pid,
@@ -1565,7 +1698,7 @@ def resume_after_gate6_skip(
         raise RuntimeError(f"门槛 6 顺位递补后独立联网复算未通过：{rc_proc.stderr or rc_proc.stdout}")
     print(rc_proc.stdout)
 
-    if cnb_token:
+    if cnb_token and reveal_immediately:
         repo_root = HERE.parent
         upd_files = [
             out_dir / "selection-report.json",
@@ -1593,6 +1726,12 @@ def resume_after_gate6_skip(
                     final_git_sha=upd_sha,
                     log_fn=state.log,
                 )
+    elif cnb_token:
+        print(
+            f"[v2.0 晚揭题保护] 门槛 6 顺位递补结果已写入本地 {out_dir / 'selection-report.json'}，"
+            "待 5 家交卷指纹锁定后统一执行 `--reveal-only` 推送公开仓库（如需立即揭题请加 --reveal-immediately）。",
+            flush=True,
+        )
 
 
 def main() -> None:
@@ -1647,15 +1786,20 @@ def main() -> None:
     parser.add_argument("--min-tech-max", type=float, default=30.0, help="门槛 6 最低可评纯技术满分（默认 30.0）")
     parser.add_argument("--gate6-model", default="gpt-6.2-astra", help="本地门槛 6 预检模型（默认 gpt-6.2-astra）")
     parser.add_argument("--gate6-effort", default="max", help="本地门槛 6 预检推理强度（默认 max）")
+    parser.add_argument(
+        "--github-repo",
+        default=os.environ.get("BIDBENCH_GITHUB_REPO", "wangxiaoshao1998-hue/bidbench"),
+        help="用于开奖前锁定评委代码版本的公开 GitHub 仓库 owner/name（默认 wangxiaoshao1998-hue/bidbench）",
+    )
+    parser.add_argument(
+        "--judge-commit-sha",
+        default=None,
+        help="可选：显式指定开奖前锁定的 40 位公开评标代码 Commit SHA（默认在线读取 --github-repo main HEAD）",
+    )
     args = parser.parse_args()
     if args.local_gate6 is None:
         args.local_gate6 = "auto" if args.reveal_immediately else "require"
     args.cnb_token = os.environ.get("CNB_TOKEN", "").strip()
-
-    api_key = os.environ.get("QIANLIMA_API_KEY", "").strip()
-    if not api_key:
-        print("错误：请先通过环境变量传入千里马 MCP API Key：\n  export QIANLIMA_API_KEY=\"qlm_你的密钥\"", file=sys.stderr)
-        sys.exit(2)
 
     out_dir = (args.out_dir or (HERE.parent / "runs" / args.date)).resolve()
     if args.reveal_only:
@@ -1689,7 +1833,14 @@ def main() -> None:
         print(f"<<< [REVEAL DONE] 已完成当期抽题明文揭晓公示：{out_dir}")
         return
 
+    api_key = os.environ.get("QIANLIMA_API_KEY", "").strip()
+    if not api_key:
+        print("错误：请先通过环境变量传入千里马 MCP API Key：\n  export QIANLIMA_API_KEY=\"qlm_你的密钥\"", file=sys.stderr)
+        sys.exit(2)
+
     if args.resume_after_gate6_skip:
+        if args.local_gate6 != "skip":
+            preflight_local_gate6_codex_auth(model=args.gate6_model, strict=(args.local_gate6 == "require"))
         resume_after_gate6_skip(
             out_dir=out_dir,
             api_key=api_key,
@@ -1697,6 +1848,11 @@ def main() -> None:
             skip_info_id=args.skip_info_id,
             cnb_repo=args.cnb_repo,
             cnb_token=args.cnb_token,
+            local_gate6=args.local_gate6,
+            min_tech_max=args.min_tech_max,
+            gate6_model=args.gate6_model,
+            gate6_effort=args.gate6_effort,
+            reveal_immediately=bool(args.reveal_immediately),
         )
         return
 
@@ -1710,6 +1866,9 @@ def main() -> None:
             + " | ".join(f"{v['display_name']}≈{v['min_supported_bids']:.1f}本" for v in bal_rep["vendors"]),
             flush=True,
         )
+
+    if args.local_gate6 != "skip":
+        preflight_local_gate6_codex_auth(model=args.gate6_model, strict=(args.local_gate6 == "require"))
 
     args.covered_dates = _resolve_sliding_dates(HERE.parent / "runs", args.start_date, args.date, args.auto_sliding)
     out_dir.mkdir(parents=True, exist_ok=True)

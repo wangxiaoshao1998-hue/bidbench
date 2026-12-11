@@ -5,8 +5,8 @@
 
 1. 阶段 A（`stage-a` / 全流程前半段）：
    - 5 家软件导出 `.docx`（或到达 120 分钟截止点）后，立即在本地生成 `raw-exports-manifest.json` 原件快照，锁死每份 `.docx` 的字节数、SHA-256 与任务号；
-   - 将当期 `runs/<draw_batch>/` 公开复核元数据（含 `selection-report.json`、`pool.csv`、`commitment.json`、`public-precommit.json`、`*.tsr`，不含未中签大附件）以及 `cases/<case_name>/case-config.json` + `cases/<case_name>/input/*` 同步至 GitHub 仓库工作树，并确保此时远端 `cases/<case_name>/submissions/` 为空（100% 满足云端盲提表零成稿物理隔离）；
-   - （若非 `--dry-run`）同步执行 CNB `--reveal-only` 揭题、推送 GitHub `main`、触发并等待 `.github/workflows/lock-rubric.yml` 完成云端双盲提表与 Rekor 签章回写。
+   - 将当期 `runs/<draw_batch>/` 公开复核元数据（含 `selection-report.json`、`pool.csv`、`commitment.json`、`public-precommit.json`、`*.tsr`，不含未中签大附件）以及 `cases/<case_name>/case-config.json`、`cases/<case_name>/raw-exports-manifest.json`（仅纯文本 SHA-256 指纹，不含 `.docx`）+ `cases/<case_name>/input/*` 同步至 GitHub 仓库工作树，并确保此时远端 `cases/<case_name>/submissions/` 为空（100% 满足云端盲提表零成稿物理隔离，同时让 `lock-rubric.yml` 在提表前将五家导出指纹直接签入 Sigstore Rekor，彻底堵死锁表后偷换 `xique.docx` 漏洞）；
+   - （若非 `--dry-run`）推送 GitHub `main`、触发并等待 `.github/workflows/lock-rubric.yml` 完成云端双盲提表与 Rekor 签章回写（若传入 `--cnb-reveal` 且配置 `CNB_TOKEN`，同步调用 `run_daily_draw.py --reveal-only` 完成 CNB 揭题）。
 
 2. 阶段 B（`stage-b` / 全流程后半段）：
    - 拉取云端回写的 `locked_rubric_v2.json`、`locked_rubric_v2.md` 与 `rubric_prelock_commitment.json`；
@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -119,6 +120,8 @@ def stage_phase_a_for_rubric_lock(
     dst_inp_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(cfg_path, dst_case_dir / "case-config.json")
     staged_paths.append(f"{case_rel}/case-config.json")
+    shutil.copy2(snap_path, dst_case_dir / "raw-exports-manifest.json")
+    staged_paths.append(f"{case_rel}/raw-exports-manifest.json")
 
     for fp in sorted((case_dir / "input").rglob("*")):
         if fp.is_file() and not fp.name.startswith((".", "~$")):
@@ -207,16 +210,73 @@ def _git_commit_and_push_github(worktree: Path, rel_paths: list[str], msg: str, 
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(worktree), env=env, text=True).strip()
 
 
+def _parse_iso_utc(ts: str) -> datetime | None:
+    s = (ts or "").strip()
+    if not s:
+        return None
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def _select_new_dispatched_run_id(
+    runs: list[dict[str, Any]],
+    *,
+    existing_ids: set[int],
+    dispatched_after_utc: datetime,
+) -> str:
+    """从 gh run list 结果中精确挑选本次新触发的 Run ID（严格排除触发前已存在的旧场次 Run）。"""
+    candidates: list[tuple[datetime, int]] = []
+    for r in runs:
+        rid_raw = r.get("databaseId")
+        if rid_raw is None:
+            continue
+        rid = int(rid_raw)
+        if rid in existing_ids:
+            continue
+        cdt = _parse_iso_utc(str(r.get("createdAt") or ""))
+        if cdt is not None and cdt < dispatched_after_utc:
+            continue
+        candidates.append((cdt or datetime.now(timezone.utc), rid))
+    if not candidates:
+        return ""
+    candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return str(candidates[0][1])
+
+
 def _dispatch_and_wait_lock_rubric(repo: str, case_rel: str, branch: str = "main") -> None:
     env = _env_with_hb()
-    t_before = time.time() - 3.0
+    pre_out = subprocess.check_output(
+        [
+            "gh",
+            "run",
+            "list",
+            "--repo",
+            repo,
+            "--workflow",
+            "lock-rubric.yml",
+            "--limit",
+            "20",
+            "--json",
+            "databaseId,createdAt,status",
+        ],
+        env=env,
+        text=True,
+    )
+    existing_ids = {int(r["databaseId"]) for r in json.loads(pre_out) if r.get("databaseId") is not None}
+    dispatched_after_utc = datetime.now(timezone.utc) - timedelta(seconds=5)
+
     subprocess.run(
         ["gh", "workflow", "run", "lock-rubric.yml", "--repo", repo, "--ref", branch, "-f", f"case_dir={case_rel}"],
         env=env,
         check=True,
     )
     run_id = ""
-    for _ in range(20):
+    for _ in range(30):
         time.sleep(3)
         out = subprocess.check_output(
             [
@@ -228,7 +288,7 @@ def _dispatch_and_wait_lock_rubric(repo: str, case_rel: str, branch: str = "main
                 "--workflow",
                 "lock-rubric.yml",
                 "--limit",
-                "5",
+                "10",
                 "--json",
                 "databaseId,createdAt,status",
             ],
@@ -236,11 +296,17 @@ def _dispatch_and_wait_lock_rubric(repo: str, case_rel: str, branch: str = "main
             text=True,
         )
         runs = json.loads(out)
-        if runs:
-            run_id = str(runs[0]["databaseId"])
+        run_id = _select_new_dispatched_run_id(
+            runs,
+            existing_ids=existing_ids,
+            dispatched_after_utc=dispatched_after_utc,
+        )
+        if run_id:
             break
     if not run_id:
-        raise RuntimeError(f"未查询到刚触发的 lock-rubric.yml 运行实例 (after {t_before})")
+        raise RuntimeError(
+            f"未查询到刚触发的新 lock-rubric.yml 运行实例 (after {dispatched_after_utc.isoformat()}, excluded {len(existing_ids)} prior runs)"
+        )
     subprocess.run(["gh", "run", "watch", run_id, "--repo", repo, "--exit-status"], env=env, check=True)
 
 
@@ -252,6 +318,7 @@ def main() -> None:
     ap.add_argument("--repo", default="wangxiaoshao1998-hue/bidbench", help="公开 GitHub 仓库 owner/name")
     ap.add_argument("--branch", default="main")
     ap.add_argument("--phase", choices=["all", "stage-a", "stage-b"], default="all")
+    ap.add_argument("--cnb-reveal", action="store_true", help="阶段 A 同步执行 CNB run_daily_draw.py --reveal-only 揭题")
     ap.add_argument("--dry-run", action="store_true", help="仅执行本地工作树暂存与锁文件校验，不联网推送")
     args = ap.parse_args()
 
@@ -264,10 +331,21 @@ def main() -> None:
         )
         print("[PHASE-A STAGED]", json.dumps(res_a, ensure_ascii=False, indent=2))
         if not args.dry_run:
+            if args.cnb_reveal:
+                cfg_a = json.loads((args.case_dir.resolve() / "case-config.json").read_text(encoding="utf-8"))
+                dbatch = str(cfg_a.get("draw_batch") or "").strip()
+                runs_base = (args.runs_root or (args.case_dir.resolve().parents[1] / "runs")).resolve()
+                draw_script = REPO_ROOT / "sampling" / "run_daily_draw.py"
+                if dbatch and draw_script.is_file():
+                    subprocess.run(
+                        [sys.executable, str(draw_script), "--reveal-only", "--out-dir", str(runs_base / dbatch)],
+                        env=env,
+                        check=True,
+                    )
             sha_a = _git_commit_and_push_github(
                 args.github_worktree,
                 res_a["staged_paths"],
-                f"feat(case-reveal): publish draw report & tender input for {res_a['case_rel']}",
+                f"feat(case-reveal): publish draw report, prelock export manifest & tender input for {res_a['case_rel']}",
                 branch=args.branch,
             )
             print(f"[PHASE-A PUSHED] commit={sha_a} -> dispatching lock-rubric.yml ...")

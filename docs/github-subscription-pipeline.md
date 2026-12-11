@@ -26,15 +26,15 @@
 1. **Step 1 · 开奖后 20 分钟内直播发起首次任务与 120 分钟完赛窗口**
    - 开奖出题后 20 分钟内直播完成 5 家附件上传与首次点击生成（该首次任务即为唯一正式交卷任务），每款软件从平台实际受理任务起独立享有 120 分钟生成时限；在交卷指纹锁定（或到达结算截止时点）前，官网与公开仓库暂不挂出明文题名、招标原件与评分表；
    - 到点即结算：产品自身报错或满 120 分钟超时记 `0.0` 分（属正式得分）；喜鹊未在时限内交出有效文稿无论何种原因一律记 `0.0` 分（零免责）；其余 4 家非关联产品若确因主办方操作失误、明确拒测或原因不明受限未交卷，按规则单列为无分。
-2. **Step 2 · 揭题、零参评稿云端双盲锁表（`lock-rubric.yml`）与交卷指纹锁证（`lock_submissions.py`）**
-   - 交卷文件指纹落地后，全量公开当期候选池与跳过记录；先在未挂载任何参评标书的独立云端沙盒（`lock-rubric.yml`，强制校验 `submissions/` 为零参评稿）中按招标原件双盲提取并锁定《本题评分表与判档说明》，签入 **Sigstore Rekor** 透明账本；
-   - 运行 `scoring/agent_judge/lock_submissions.py` 生成并推送 `submissions-lock.json`（锁定每家首次任务号、附件清单、`.docx` 字节数与 SHA-256 指纹）。
-3. **Step 3 · 自动起评、首轮有效成绩唯一入榜与异地归档（`judge.yml`）**
+2. **Step 2 · 交卷纯指纹入链、揭题、零参评稿云端双盲锁表（`lock-rubric.yml`）与交卷锁证（`lock_submissions.py`）**
+   - 5 家 `.docx` 导出后，先通过 `seal_and_dispatch_cloud.py` 在 Phase A 生成并推送纯文本指纹清单 `raw-exports-manifest.json`（仅含 SHA-256、字节数、任务号，**不含 `.docx` 原件**）与揭题报告；云端 `lock-rubric.yml` 强制核验 `submissions/` 零成稿后，先将 `raw-exports-manifest.json` 与五家导出 SHA-256 锚定写入 **Sigstore Rekor**，再按招标原件双盲提取并锁定《本题评分表与判档说明》，彻底杜绝锁表后偷换任意一家标书；
+   - 拉取云端锁定评分表后，Phase B 运行 `lock_submissions.py` 校验本地 `.docx` 与 Rekor 锁表前指纹分毫不差并推送 `submissions-lock.json` 与 `.docx` 原件。
+3. **Step 3 · 自动起评、首轮有效成绩唯一入榜与异地镜像归档（`judge.yml`）**
    - `cases/**/submissions-lock.json` 推送至 `main` 分支后自动触发 **`BidBench Step 2: Official Zero-Trust Blind Agent Judging`**（已移除 `publish_to_repo` 手动逃逸开关）；
    - 云端裸机按序完成：
-     - **`Lock 1`（硬门禁校验 + 只读空白 `CODEX_HOME` 直连断言 + 起跑签入 Rekor）**：核对 `submissions-lock.json` 与云端锁表 Release 签名 100% 闭合，在 `/dev/shm` 创建全新空白配置目录并明文断言无 `config.toml`、无 `base_url` / `model_providers` 端点覆盖或代理变量，将起跑锚点签入 **Sigstore Rekor**（中途失败或人工点取消均自动签发 `aborted-run-receipt.json`，人工点取消不构成重跑理由）；
+     - **`Lock 1`（硬门禁校验 + 锁表前指纹对账 + 只读空白 `CODEX_HOME` 直连断言 + 起跑签入 Rekor）**：核对 `submissions-lock.json` 与云端锁表 Release 的评分表及 Rekor 锚定的五家锁表前导出指纹 100% 闭合；在 `/dev/shm` 创建全新空白配置目录并明文断言无 `config.toml`、无 `base_url` / `model_providers` 端点覆盖或代理变量；若传 `amend_issue` 须在起跑前校验 `amend_reason` 非空且公开 Issue 真实存在；随后将起跑锚点签入 **Sigstore Rekor**（中途失败或人工点取消均自动签发 `aborted-run-receipt.json`，人工点取消不构成重跑理由）；
      - **`Lock 2`（物理隔离对称盲评）**：运行公开 `orchestrator.py`（`gpt-6.2-astra @ max`）；
-     - **`Lock 3`（离线核验、首轮防覆盖锁、Sigstore 签章与双平台归档）**：通过 `verify_run_bundle.py` 与 `scrub-check` 后，将全量 JSONL 对话证据包签入 **Sigstore Rekor**，归档至 GitHub Release 并同步外部独立仓库备份；`publish_verified_run.py` 自动将首轮有效成绩锁定入榜（代码物理禁止后续重跑覆盖首轮成绩；若仅推送失败可传 `republish_release_tag` 幂等重发原签名包而不重调 AI；赛后仅受理可客观核验的事实或算术错误，须传 `--amend-issue` 并永久并列保留首轮原成绩 `judge_v2_original_first_run/`）。
+     - **`Lock 3`（离线核验、首轮防覆盖锁、Sigstore 签章与双平台归档）**：通过 `verify_run_bundle.py` 与 `scrub-check` 后，将全量 JSONL 对话证据包签入 **Sigstore Rekor**，归档至 GitHub Release；`publish_verified_run.py` 自动将首轮有效成绩锁定入榜（代码物理禁止后续重跑覆盖首轮成绩；若仅推送失败可传 `republish_release_tag` 幂等重发原签名包而不重调 AI；赛后仅受理可客观核验的事实或算术错误，须传 `--amend-issue` 并永久并列保留首轮原成绩 `judge_v2_original_first_run/`）；配置 `CNB_MIRROR_TOKEN` Secret 后，末尾自动将本场完整提交与证据标签异地镜像推送至独立 CNB 公开仓库（`github-mirror-main`）。
 
 ---
 

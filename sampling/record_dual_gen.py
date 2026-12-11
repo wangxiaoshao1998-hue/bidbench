@@ -109,8 +109,27 @@ def _ws_capture_jpeg_zero_runtime(ws_url: str, timeout: float = 2.8) -> bytes | 
             out, buf = buf[:n], buf[n:]
             return out
 
+        def _send_masked_frame(opcode_byte: int, data: bytes) -> None:
+            m = os.urandom(4)
+            dlen = len(data)
+            fr = bytearray([0x80 | (opcode_byte & 0x0F)])
+            if dlen < 126:
+                fr.append(0x80 | dlen)
+            elif dlen < 65536:
+                fr.append(0x80 | 126)
+                fr.extend(struct.pack("!H", dlen))
+            else:
+                fr.append(0x80 | 127)
+                fr.extend(struct.pack("!Q", dlen))
+            fr.extend(m)
+            fr.extend(bytes(b ^ m[i % 4] for i, b in enumerate(data)))
+            sock.sendall(bytes(fr))
+
+        text_chunks: list[bytes] = []
+        collecting_text = False
         while True:
             b0, b1 = _read_exact(2)
+            fin = (b0 & 0x80) != 0
             opcode = b0 & 0x0F
             masked = (b1 & 0x80) != 0
             length = b1 & 0x7F
@@ -124,8 +143,29 @@ def _ws_capture_jpeg_zero_runtime(ws_url: str, timeout: float = 2.8) -> bytes | 
                 body = bytes(b ^ mkey[i % 4] for i, b in enumerate(body))
             if opcode == 0x8:
                 return None
+            if opcode == 0x9:
+                _send_masked_frame(0xA, body)
+                continue
+            if opcode == 0xA:
+                continue
             if opcode == 0x1:
-                msg = json.loads(body.decode("utf-8", errors="ignore"))
+                text_chunks = [body]
+                collecting_text = True
+            elif opcode == 0x0 and collecting_text:
+                text_chunks.append(body)
+            else:
+                collecting_text = False
+                text_chunks = []
+                continue
+
+            if fin and collecting_text:
+                full_msg = b"".join(text_chunks)
+                collecting_text = False
+                text_chunks = []
+                try:
+                    msg = json.loads(full_msg.decode("utf-8", errors="ignore"))
+                except json.JSONDecodeError:
+                    continue
                 if msg.get("id") == 1:
                     b64_img = (msg.get("result") or {}).get("data")
                     return base64.b64decode(b64_img) if b64_img else None
@@ -234,7 +274,10 @@ def main() -> None:
                     if any(dom in str(pg.get("url") or "").lower() for dom in domains)
                 ]
                 if matched:
-                    raw_jpg = _ws_capture_jpeg_zero_runtime(str(matched[0]["webSocketDebuggerUrl"]))
+                    try:
+                        raw_jpg = _ws_capture_jpeg_zero_runtime(str(matched[0]["webSocketDebuggerUrl"]))
+                    except Exception:
+                        raw_jpg = None
                     if raw_jpg:
                         try:
                             im = Image.open(io.BytesIO(raw_jpg)).convert("RGB")

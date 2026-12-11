@@ -52,7 +52,7 @@ VENDOR_URLS: dict[str, str] = {
     "lianqi": "https://biaoshu.lianqiai.cn/",
     "taitoubiao": "https://taitoubiao.com/home",
     "xiaoxiao": "https://biaoshu.xiaoxiaoai.cn/sys/write",
-    "zblh": "https://www.zblh.cn/infoManageSystem/homePage",
+    "zblh": "https://xqmeta.com/aiAssistant/new-task",
 }
 
 DEFAULT_MIN_BIDS_MULTIPLIER = 2.0  # 本场 1 本 + 至少冗余 1 本 = 2.0 本
@@ -272,68 +272,36 @@ def evaluate_vendor_balance_redundancy(
 
 
 def probe_chrome_login_states(cdp_url: str = "http://127.0.0.1:9222") -> dict[str, dict[str, Any]]:
-    """通过只读 CDP 探测常驻 Chrome 中 5 家工作台是否处于有效登录态（对含反调试脚本的 xqmeta.com 仅走 /json/list HTTP 元数据零侵入检查）。"""
+    """纯零侵入只读探测常驻 Chrome 中 5 家工作台的实时标签页登录态（仅调用 CDP /json/list HTTP 元数据，严禁调用 Playwright 或挂载 Runtime.enable 触发反调试）。"""
     import urllib.request
 
     out: dict[str, dict[str, Any]] = {}
     try:
         targets = json.loads(urllib.request.urlopen(f"{cdp_url.rstrip('/')}/json/list", timeout=3).read().decode("utf-8"))
-    except Exception:
-        targets = []
-
-    # 先从已打开标签页列表零侵入识别 xqmeta.com（严禁对其挂载 Playwright Runtime.enable 以免触发前端反调试告警）
-    for t in targets:
-        if t.get("type") != "page":
-            continue
-        tu = str(t.get("url") or "")
-        if "xqmeta.com" in tu.lower():
-            out["zblh"] = {
-                "logged_in": not any(k in tu.lower() for k in ("/login", "signin")),
-                "final_url": tu,
-            }
-            break
-
-    from playwright.sync_api import sync_playwright
-
-    # 若未开启 xqmeta 标签页，才用 Playwright 巡检缺失项；若已开启 xqmeta 标签页，用原始单标签页 WebSocket 只读检查其余 4 家
-    if "zblh" in out:
-        domain_map = {
-            "xique": "xiquebiaoshu.com",
-            "lianqi": "lianqiai.cn",
-            "taitoubiao": "taitoubiao.com",
-            "xiaoxiao": "xiaoxiaoai.cn",
+    except Exception as exc:
+        return {
+            vid: {"logged_in": False, "error": f"常驻 Chrome CDP ({cdp_url}) 不可达: {exc}"}
+            for vid in VENDOR_URLS
         }
-        for vid, dom in domain_map.items():
-            matched_t = next((t for t in targets if t.get("type") == "page" and dom in str(t.get("url") or "").lower()), None)
-            if not matched_t:
-                out[vid] = {"logged_in": False, "error": "未打开对应工作台标签页"}
-            else:
-                fu = str(matched_t.get("url") or "")
-                expired = any(k in fu.lower() for k in ("/login", "signin", "showlogin=1"))
-                out[vid] = {"logged_in": not expired, "final_url": fu}
-        return out
 
-    with sync_playwright() as p:
-        browser = p.chromium.connect_over_cdp(cdp_url)
-        ctx = browser.contexts[0]
-        page = ctx.new_page()
-        try:
-            for vid, url in VENDOR_URLS.items():
-                try:
-                    page.goto(url, wait_until="domcontentloaded", timeout=15000)
-                    page.wait_for_timeout(1500)
-                    f_url = page.url or ""
-                    body_txt = (page.inner_text("body") or "").replace("\n", " ")[:300]
-                    expired = (
-                        any(k in f_url.lower() for k in ("/login", "signin", "showlogin=1"))
-                        or any(k in body_txt for k in ("登录状态已过期", "请重新登录", "微信扫码登录", "立即登录", "欢迎登录"))
-                        or (vid == "zblh" and "进入工作台" in body_txt and "登录" in body_txt)
-                    )
-                    out[vid] = {"logged_in": not expired, "final_url": f_url}
-                except Exception as exc:
-                    out[vid] = {"logged_in": False, "error": str(exc)[:160]}
-        finally:
-            page.close()
+    domain_map = {
+        "xique": ("xiquebiaoshu.com",),
+        "lianqi": ("lianqiai.cn",),
+        "taitoubiao": ("taitoubiao.com",),
+        "xiaoxiao": ("xiaoxiaoai.cn",),
+        "zblh": ("xqmeta.com",),
+    }
+    for vid, domains in domain_map.items():
+        matched_t = next(
+            (t for t in targets if t.get("type") == "page" and any(dom in str(t.get("url") or "").lower() for dom in domains)),
+            None,
+        )
+        if not matched_t:
+            out[vid] = {"logged_in": False, "error": f"未在常驻 Chrome 中检测到对应工作台标签页 ({'/'.join(domains)})"}
+        else:
+            fu = str(matched_t.get("url") or "")
+            expired = any(k in fu.lower() for k in ("/login", "signin", "showlogin=1"))
+            out[vid] = {"logged_in": not expired, "final_url": fu}
     return out
 
 

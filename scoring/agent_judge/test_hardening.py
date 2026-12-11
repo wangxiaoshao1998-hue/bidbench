@@ -2370,35 +2370,561 @@ def test_v6_github_db_sync_zeroscore_and_challenge_sqlite_lock() -> None:
             assert tsr_saved == "precommit_apple.tsr"
 
 
+def test_v7_cross_model_blue_team_regressions() -> None:
+    """蓝军 v7 跨模型交叉复审全量回归：
+    1. P0-1: Phase A 推送纯指纹 raw-exports-manifest.json（零 .docx），并校验 lock-rubric.yml / judge.yml YAML 合法与 Rekor 锚定字段完整；
+    2. P0-2: _select_new_dispatched_run_id 严格过滤旧场次 Run ID 与时间戳，避免 #002 撞上 #001；
+    3. P0-3: resolve_public_judge_commit_sha 强校验 40 位公开 Commit 格式；
+    4. P0-4: record_dual_gen._ws_capture_jpeg_zero_runtime 完整重组 RFC 6455 多分片帧并回应 Ping；
+    5. P0-6 & P1-3 & P1-7: SQLite 首轮防覆盖锁、待核验否决状态不误判红牌、完整 pool.csv 外部挑战查重与预览图入库；
+    6. P1-2 & P1-5: 双端榜单单场容差/争议并列 Top-1 一致性、公共分母摆幅计算与 Markdown 摆幅触发文案。
+    """
+    import base64
+    import hashlib
+    import os
+    import socket
+    import sqlite3
+    import struct
+    import sys as _sys
+    import threading
+    from datetime import datetime, timezone
+
+    from scoring.agent_judge.orchestrator import build_section6_markdown_report, compute_pair_swing_amplitude_100
+    from scoring.agent_judge.seal_and_dispatch_cloud import (
+        _select_new_dispatched_run_id,
+        stage_phase_a_for_rubric_lock,
+    )
+
+    # 1. 验证工作流 YAML 语法与 v7 关键门禁字样（兼容单仓与公开 GitHub 仓库两种目录结构）
+    wf_base = (
+        REPO_ROOT / ".github" / "workflows"
+        if (REPO_ROOT / ".github" / "workflows" / "judge.yml").is_file()
+        else REPO_ROOT / "scoring" / "agent_judge" / "workflows"
+    )
+    wf_lock_txt = (wf_base / "lock-rubric.yml").read_text(encoding="utf-8")
+    wf_judge_txt = (wf_base / "judge.yml").read_text(encoding="utf-8")
+    for k_req in ("raw_exports_manifest_sha256", "prelock_submission_digests"):
+        assert k_req in wf_lock_txt and k_req in wf_judge_txt, f"工作流缺失 Rekor 防换卷锚定字段: {k_req}"
+    assert "INPUT_AMEND_REASON" in wf_judge_txt and '"gh", "issue", "view"' in wf_judge_txt, "judge.yml Lock 1A 未前置校验 amend_reason 与 Issue 真实性！"
+    assert "CNB_MIRROR_TOKEN" in wf_judge_txt and "github-mirror-main" in wf_judge_txt, "judge.yml 缺失独立外部仓库异地镜像步骤！"
+
+    # 2. P0-2: _select_new_dispatched_run_id 必须忽略旧场次 Run
+    t_disp = datetime(2026, 12, 12, 10, 0, 0, tzinfo=timezone.utc)
+    old_runs = [{"databaseId": 1001, "createdAt": "2026-12-11T09:00:00Z", "status": "completed"}]
+    assert _select_new_dispatched_run_id(old_runs, existing_ids={1001}, dispatched_after_utc=t_disp) == ""
+    mixed_runs = [
+        {"databaseId": 1002, "createdAt": "2026-12-12T10:00:04Z", "status": "queued"},
+        {"databaseId": 1001, "createdAt": "2026-12-11T09:00:00Z", "status": "completed"},
+    ]
+    assert _select_new_dispatched_run_id(mixed_runs, existing_ids={1001}, dispatched_after_utc=t_disp) == "1002"
+
+    # 3. P1-5: compute_pair_swing_amplitude_100 使用 common_denom + Markdown 摆幅触发文案不写 <= 近分阈值
+    rub_sw = {
+        "project_title": "摆幅同分母测试项目",
+        "purchasing_unit": "测试采购人",
+        "scoring_method_name": "综合评分法",
+        "raw_total_score_in_tender": 100.0,
+        "scorable_technical_max_score": 50.0,
+        "min_nonzero_tier_step": 1.0,
+        "aggregation_rule": "direct_sum",
+        "aggregation_formula_description": "直接累加",
+        "included_items": [
+            {
+                "item_id": "T01",
+                "item_name": "方案一",
+                "max_score": 25.0,
+                "item_weight": 1.0,
+                "weight_or_calculation": "直接计分",
+                "scoring_mode": "tiered",
+                "requires_peer_comparison": False,
+                "source_clause_and_location": "第10页",
+                "tender_verbatim_criteria": "优25分/良20分",
+                "tiers": [{"tier_label": "优", "score_rule": "25分", "condition": "方案完整"}],
+                "anchoring_guide_and_required_evidence": "需给完整方案",
+            },
+            {
+                "item_id": "T02",
+                "item_name": "方案二",
+                "max_score": 25.0,
+                "item_weight": 1.0,
+                "weight_or_calculation": "直接计分",
+                "scoring_mode": "tiered",
+                "requires_peer_comparison": False,
+                "source_clause_and_location": "第11页",
+                "tender_verbatim_criteria": "优25分/良20分",
+                "tiers": [{"tier_label": "优", "score_rule": "25分", "condition": "方案完整"}],
+                "anchoring_guide_and_required_evidence": "需给完整方案",
+            },
+        ],
+        "excluded_items": [],
+        "disqualification_rules": [],
+    }
+    s2_sw = {
+        "ANON-01": {"item_evaluations": [{"item_id": "T01", "score": 20.0, "max_score": 25.0, "evaluation_status": "scored"}, {"item_id": "T02", "score": 20.0, "max_score": 25.0, "evaluation_status": "scored"}]},
+        "ANON-02": {"item_evaluations": [{"item_id": "T01", "score": 17.0, "max_score": 25.0, "evaluation_status": "scored"}, {"item_id": "T02", "score": 20.0, "max_score": 25.0, "evaluation_status": "scored"}]},
+    }
+    s3_sw = {
+        "ANON-01": {"final_item_evaluations": [{"item_id": "T01", "score": 20.0, "max_score": 25.0, "evaluation_status": "scored"}, {"item_id": "T02", "score": None, "max_score": 25.0, "evaluation_status": "unverifiable_source_material"}]},
+        "ANON-02": {"final_item_evaluations": [{"item_id": "T01", "score": 20.0, "max_score": 25.0, "evaluation_status": "scored"}, {"item_id": "T02", "score": 20.0, "max_score": 25.0, "evaluation_status": "scored"}]},
+    }
+    sw_common = compute_pair_swing_amplitude_100(["ANON-01"], ["ANON-02"], s2_sw, s3_sw, rub_sw, common_denom=25.0)
+    assert sw_common == 12.0, f"预期按同分母 25.0 计算摆幅=12.0，实际={sw_common}"
+
+    md_sw = build_section6_markdown_report(
+        locked_rubric=rub_sw,
+        computed_totals={
+            "ANON-01": {
+                "anon_id": "ANON-01",
+                "rank": 1,
+                "score_100": 84.0,
+                "score_rate_pct": 84.0,
+                "technical_score": 42.0,
+                "technical_max_score": 50.0,
+                "substantive_pass": True,
+                "is_disqualified": False,
+                "disqualification_summary": "不适用",
+                "disqualified_clause_count": 0,
+                "unverifiable_disqualification_count": 0,
+                "triggered_disqualifications": [],
+                "unverifiable_disqualifications": [],
+                "undecided_with": [],
+            },
+            "ANON-02": {
+                "anon_id": "ANON-02",
+                "rank": 2,
+                "score_100": 80.0,
+                "score_rate_pct": 80.0,
+                "technical_score": 40.0,
+                "technical_max_score": 50.0,
+                "substantive_pass": True,
+                "is_disqualified": False,
+                "disqualification_summary": "不适用",
+                "disqualified_clause_count": 0,
+                "unverifiable_disqualification_count": 0,
+                "triggered_disqualifications": [],
+                "unverifiable_disqualifications": [],
+                "undecided_with": [],
+            },
+        },
+        stage3_final={
+            "ANON-01": {
+                "final_item_evaluations": [
+                    {"item_id": "T01", "item_name": "方案一", "score": 22.0, "max_score": 25.0, "evaluation_status": "scored", "tier_applied": "优", "tender_basis_and_location": "第10页", "search_scope_note": "全文", "evidence_quotes": [], "reasoning": "ok"},
+                    {"item_id": "T02", "item_name": "方案二", "score": 20.0, "max_score": 25.0, "evaluation_status": "scored", "tier_applied": "良", "tender_basis_and_location": "第11页", "search_scope_note": "全文", "evidence_quotes": [], "reasoning": "ok"},
+                ]
+            },
+            "ANON-02": {
+                "final_item_evaluations": [
+                    {"item_id": "T01", "item_name": "方案一", "score": 20.0, "max_score": 25.0, "evaluation_status": "scored", "tier_applied": "良", "tender_basis_and_location": "第10页", "search_scope_note": "全文", "evidence_quotes": [], "reasoning": "ok"},
+                    {"item_id": "T02", "item_name": "方案二", "score": 20.0, "max_score": 25.0, "evaluation_status": "scored", "tier_applied": "良", "tender_basis_and_location": "第11页", "search_scope_note": "全文", "evidence_quotes": [], "reasoning": "ok"},
+                ]
+            },
+        },
+        checklist_obj={"checklist_items": []},
+        quote_audit={"ANON-01": {"total": 0, "verified": 0, "hit_rate_pct": 100.0}, "ANON-02": {"total": 0, "verified": 0, "hit_rate_pct": 100.0}},
+        unblind_map=None,
+        dispute_records=[
+            {
+                "upper_cluster": ["ANON-01"],
+                "lower_cluster": ["ANON-02"],
+                "total_score_gap": 4.0,
+                "threshold": 2.0,
+                "observed_swing_amplitude_100": 6.0,
+                "disputed_item_ids": ["T01"],
+                "original_disputed_subtotal": {"ANON-01": 22.0, "ANON-02": 20.0},
+                "recheck_disputed_subtotal": {"ANON-01": 22.0, "ANON-02": 20.0},
+                "recheck_item_evidences": {},
+                "conclusion": "复核后高低顺序稳定，维持原名次",
+            }
+        ],
+        failed_entries=[],
+    )
+    assert "按翻盘摆幅触发复核" in md_sw and "总分差 `4.0` 分 <= 近分阈值 `2.0`" not in md_sw, "Markdown 摆幅触发文案仍错误写死 <= 阈值！"
+
+    # 4. P0-4: 验证 record_dual_gen RFC 6455 分片帧重组 + Ping/Pong 响应
+    if (REPO_ROOT / "sampling" / "record_dual_gen.py").is_file():
+        for p_add in (REPO_ROOT / "sampling",):
+            if str(p_add) not in _sys.path:
+                _sys.path.insert(0, str(p_add))
+        from record_dual_gen import _ws_capture_jpeg_zero_runtime
+        from run_daily_draw import resolve_public_judge_commit_sha
+
+        assert resolve_public_judge_commit_sha(explicit_sha="A" * 40) == "a" * 40
+        bad_sha_caught = False
+        try:
+            resolve_public_judge_commit_sha(explicit_sha="dirty_short")
+        except ValueError:
+            bad_sha_caught = True
+        assert bad_sha_caught, "resolve_public_judge_commit_sha 未拦截非法短 Commit！"
+
+        fake_jpg = b"\xff\xd8\xff\xe0FAKE_FRAGMENTED_JPEG_BYTES" * 120
+        ws_json = json.dumps({"id": 1, "result": {"data": base64.b64encode(fake_jpg).decode("ascii")}}).encode("utf-8")
+        pong_received = []
+
+        def _make_srv_frame(fin: bool, opcode: int, payload: bytes) -> bytes:
+            b0 = (0x80 if fin else 0x00) | (opcode & 0x0F)
+            n = len(payload)
+            if n < 126:
+                hdr = bytes([b0, n])
+            elif n < 65536:
+                hdr = bytes([b0, 126]) + struct.pack("!H", n)
+            else:
+                hdr = bytes([b0, 127]) + struct.pack("!Q", n)
+            return hdr + payload
+
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+
+        def _serve_ws() -> None:
+            conn_s, _ = srv.accept()
+            with conn_s:
+                conn_s.settimeout(3.0)
+                conn_s.recv(4096)  # HTTP upgrade
+                conn_s.sendall(
+                    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: dummy\r\n\r\n"
+                )
+                conn_s.recv(4096)  # Client Page.captureScreenshot frame
+                # Send Ping first, verify client replies with masked Pong (0xA)
+                conn_s.sendall(_make_srv_frame(True, 0x9, b"hi"))
+                pong_hdr = conn_s.recv(8)
+                if pong_hdr and (pong_hdr[0] & 0x0F) == 0xA:
+                    pong_received.append(True)
+                # Send 3-part fragmented text message (0x1 FIN=0 -> 0x0 FIN=0 -> 0x0 FIN=1)
+                c1, c2, c3 = ws_json[:300], ws_json[300:900], ws_json[900:]
+                conn_s.sendall(_make_srv_frame(False, 0x1, c1))
+                conn_s.sendall(_make_srv_frame(False, 0x0, c2))
+                conn_s.sendall(_make_srv_frame(True, 0x0, c3))
+            srv.close()
+
+        th = threading.Thread(target=_serve_ws, daemon=True)
+        th.start()
+        got_jpg = _ws_capture_jpeg_zero_runtime(f"ws://127.0.0.1:{port}/devtools/page/test", timeout=3.0)
+        th.join(timeout=3.0)
+        assert pong_received == [True], "WS 客户端未回应 Ping (0x9) 帧！"
+        assert got_jpg == fake_jpg, "WS 客户端未能正确重组 RFC 6455 多分片文本帧！"
+
+    # 5. P0-1 / P0-6 / P1-2 / P1-3 / P1-7: Phase A 推送 raw-exports-manifest + DB 锁 + 待核验状态 + 全池去重 + 双端榜单并列 Top-1
+    if not (REPO_ROOT / "web" / "data" / "init_empty_db.py").is_file():
+        return
+    for p_add in (REPO_ROOT / "web" / "data", REPO_ROOT / "sampling"):
+        if str(p_add) not in _sys.path:
+            _sys.path.insert(0, str(p_add))
+    from build_site_data import compute_window_standings, generate_site_data
+    from init_empty_db import ensure_db_initialized
+    from sync_from_github import import_draw_batch_from_github, import_verified_github_release
+    from scoring.doc_parser import compute_tender_bundle_sha256, sha256_file
+
+    # 5a. P1-2 双端榜单单场容差=1.5 与 Stage 4 争议并列第 1 计数一致
+    prods_mock = {
+        "xique": {"is_active": 1, "name": "喜鹊标书AI"},
+        "lianqi": {"is_active": 1, "name": "链企AI"},
+    }
+    m_tie = [
+        {
+            "submissions": [
+                {"product_id": "xique", "product_name": "喜鹊标书AI", "submission_status": "completed", "total_score": 88.0, "single_match_rank": 1, "substantive_pass": True},
+                {"product_id": "lianqi", "product_name": "链企AI", "submission_status": "completed", "total_score": 87.5, "single_match_rank": 1, "substantive_pass": True},
+            ]
+        }
+    ]
+    w_res = compute_window_standings(m_tie, prods_mock)
+    assert w_res["tie_margin"] == 1.5, f"单场并列容差未对齐 aggregate_leaderboard (期望 1.5，实际 {w_res['tie_margin']})"
+    st_map = {r["id"]: r for r in w_res["standings"]}
+    assert st_map["xique"]["top1_count"] == 1 and st_map["lianqi"]["top1_count"] == 1, f"争议并列第一未同步计入 top1_count: {st_map}"
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        db_p = root / "web" / "data" / "bidbench.db"
+        ensure_db_initialized(db_p, reset=True)
+
+        # 5b. P0-1: Phase A 必须把 raw-exports-manifest.json 暂存至 GitHub 工作树，且 submissions 仍为空
+        case_d = root / "cases" / "M001_v7"
+        (case_d / "input").mkdir(parents=True)
+        (case_d / "submissions").mkdir(parents=True)
+        (case_d / "input" / "tender.pdf").write_bytes(b"%PDF-1.4\n" + b"V7" * 1024)
+        for vid in ("xique", "lianqi", "taitoubiao", "xiaoxiao", "zblh"):
+            _make_minimal_valid_docx(case_d / "submissions" / f"{vid}.docx", f"智慧交通技术方案_{vid}")
+        cfg_v7 = {
+            "case_id": "BB-V7-001",
+            "match_seq": 1,
+            "season_track": "official_season_v1",
+            "project_title": "智慧交通运维服务",
+            "category": "服务",
+            "input_file": "tender.pdf",
+            "contestants": [
+                {"id": vid, "display_name": vid, "generation_status": "completed", "submission_file": f"{vid}.docx"}
+                for vid in ("xique", "lianqi", "taitoubiao", "xiaoxiao", "zblh")
+            ],
+        }
+        (case_d / "case-config.json").write_text(json.dumps(cfg_v7, ensure_ascii=False, indent=2), encoding="utf-8")
+        gh_wt = root / "gh_wt"
+        gh_wt.mkdir()
+        res_a = stage_phase_a_for_rubric_lock(case_dir=case_d, github_worktree=gh_wt)
+        assert (gh_wt / "cases" / "M001_v7" / "raw-exports-manifest.json").is_file(), "Phase A 未将 raw-exports-manifest.json 同步至 GitHub 供 Rekor 锚定！"
+        assert not (gh_wt / "cases" / "M001_v7" / "submissions").exists(), "Phase A 严禁推送 .docx 破坏盲提表！"
+        assert "cases/M001_v7/raw-exports-manifest.json" in res_a["staged_paths"]
+
+        # 5c. P1-7: import_draw_batch_from_github 导入全量 pool.csv ID 与预览图，未查验的池内项目也能拦截外部挑战重复
+        run_d = root / "runs" / "2026-12-12"
+        (run_d / "previews").mkdir(parents=True)
+        (run_d / "previews" / "rank_01_900001.png").write_bytes(b"\x89PNG\r\n\x1a\nFAKEPNG")
+        (run_d / "pool.csv").write_text(
+            "seq,info_id,title,purchasing_unit,area_name,publish_time,budget_amount,info_type\n"
+            "1,900001,中签项目,甲单位,北京,2026-12-11,100万,招标公告\n"
+            "2,900999,池内未查验项目,乙单位,上海,2026-12-11,200万,招标公告\n",
+            encoding="utf-8-sig",
+        )
+        (run_d / "commitment.json").write_text(
+            json.dumps({"protocol_version": "v2.0", "target_date": "2026-12-12", "pool_count": 2, "pool_sha256": sha256_file(run_d / "pool.csv")}),
+            encoding="utf-8",
+        )
+        (run_d / "beacon.json").write_text(json.dumps({"round": 777, "randomness": "aa" * 32, "signature": "bb" * 48}), encoding="utf-8")
+        (run_d / "selection-report.json").write_text(
+            json.dumps(
+                {
+                    "inspected_count": 1,
+                    "selected_count": 1,
+                    "inspected": [{"rank": 1, "info_id": 900001, "title": "中签项目", "verdict": "入选", "reason": "ok"}],
+                    "selected": [{"rank": 1, "info_id": 900001, "title": "中签项目", "verdict": "入选", "reason": "ok"}],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        import_draw_batch_from_github(batch_id="2026-12-12", db_path=db_p, local_run_dir=run_d)
+        with sqlite3.connect(db_p) as conn_b:
+            pv_url = conn_b.execute("SELECT preview_img_url FROM draw_inspections WHERE batch_id='2026-12-12' AND draw_rank=1").fetchone()[0]
+            assert pv_url == "/github-assets/runs/2026-12-12/previews/rank_01_900001.png", f"预览图路径未写入: {pv_url}"
+            # 插入一条拿池内未查验项目 900999 提交的外部挑战，必须被全池去重拦截
+            conn_b.execute(
+                """
+                INSERT INTO external_challenges(
+                    challenge_id, submitted_at_utc, evaluated_date, published_date, qianlima_info_id,
+                    title, primary_hub, scorable_technical_max_score, submitter_id, submitter_display_name,
+                    submitter_verified_realname, submitter_affiliated_with_organizer, scores_json
+                ) VALUES ('EXT-POOL-DUP', '2026-12-20T09:00:00Z', '2026-12-20', '2026-12-12', '900999',
+                          '池内未查验重复题', '服务方案', 50.0, 'u_dup', '测试方', 1, 0, '{"xique": 80.0, "lianqi": 82.0}')
+                """
+            )
+            conn_b.commit()
+        prev_off = os.environ.get("BIDBENCH_OFFLINE_BUILD")
+        os.environ["BIDBENCH_OFFLINE_BUILD"] = "1"
+        try:
+            idx_v7 = json.loads(generate_site_data(repo_root=root, db_path=db_p).read_text(encoding="utf-8"))
+            ch_dup = idx_v7["external_challenges_summary"]["challenges"][0]
+            assert ch_dup["status"] == "rejected" and ch_dup["counted_in_warning"] is False and any("候选池" in r for r in ch_dup["rejection_reasons"]), (
+                f"全量 pool.csv 去重未拦截未查验池内项目 900999: {ch_dup}"
+            )
+        finally:
+            if prev_off is None:
+                os.environ.pop("BIDBENCH_OFFLINE_BUILD", None)
+            else:
+                os.environ["BIDBENCH_OFFLINE_BUILD"] = prev_off
+
+        # 5d. P0-6 & P1-3: 数据库首轮已完赛防覆盖锁 + 待核验否决状态准确落库
+        t_sha, _ = compute_tender_bundle_sha256(case_d / "input")
+        rub_p3 = {
+            "project_title": "智慧交通运维服务",
+            "purchasing_unit": "市交通局",
+            "material_sufficient_for_scoring": True,
+            "scorable_technical_max_score": 50.0,
+            "min_nonzero_tier_step": 1.0,
+            "aggregation_rule": "direct_sum",
+            "included_items": [
+                {
+                    "item_id": "T01",
+                    "item_name": "运维方案",
+                    "max_score": 50.0,
+                    "item_weight": 1.0,
+                    "scoring_mode": "tiered",
+                    "requires_peer_comparison": False,
+                    "source_clause_and_location": "第10页",
+                    "tender_verbatim_criteria": "完整50分",
+                }
+            ],
+            "excluded_items": [],
+            "disqualification_rules": [{"rule_id": "DQ01", "source_clause_and_location": "第5页", "requirement": "不得负偏离", "consequence_type": "whole_bid_disqualification", "consequence": "作无效投标处理", "included_in_eval": True}],
+        }
+        (case_d / "locked_rubric_v2.json").write_text(json.dumps(rub_p3, ensure_ascii=False), encoding="utf-8")
+        rub_sha = sha256_file(case_d / "locked_rubric_v2.json")
+        (case_d / "rubric_prelock_commitment.json").write_text(
+            json.dumps({"case_id": "BB-V7-001", "locked_rubric_sha256": rub_sha, "tender_sha256": t_sha}), encoding="utf-8"
+        )
+        sl_v7 = build_submissions_lock(case_d, sync_case_config=True)
+        (case_d / "submissions-lock.json").write_text(json.dumps(sl_v7, ensure_ascii=False), encoding="utf-8")
+
+        bd = root / "bundle_v7"
+        for sub_p in ("stage_outputs", "logs", "contestant_scorecards", "prepared_materials/tender"):
+            (bd / sub_p).mkdir(parents=True, exist_ok=True)
+        (bd / "stage_outputs" / "stage1_locked_rubric.json").write_text((case_d / "locked_rubric_v2.json").read_text(encoding="utf-8"), encoding="utf-8")
+        (bd / "prepared_materials" / "tender" / "tender_full.md").write_text("智慧交通运维服务\n", encoding="utf-8")
+        (bd / "prepared_materials" / "tender" / "tender_pages.md").write_text("智慧交通运维服务\n", encoding="utf-8")
+        vids_5 = ("xique", "lianqi", "taitoubiao", "xiaoxiao", "zblh")
+        mapping_5 = []
+        sb_5 = []
+        anon_lines = ["# 匿名报告\n"]
+        unb_lines = ["# 揭盲报告\n"]
+        for i_v, vid_5 in enumerate(vids_5, 1):
+            aid_5 = f"ANON-0{i_v}"
+            sub_dir_5 = bd / "prepared_materials" / "submissions" / aid_5
+            sub_dir_5.mkdir(parents=True, exist_ok=True)
+            txt_5 = f"本项目采用全周期智慧运维与应急保障机制_{i_v}，确保高可用响应。"
+            (sub_dir_5 / "submission_pages.md").write_text(txt_5, encoding="utf-8")
+            (sub_dir_5 / "submission_structured.md").write_text(txt_5, encoding="utf-8")
+            sc_raw = 48.0 - i_v * 3.0
+            sc_100 = round(sc_raw / 50.0 * 100.0, 1)
+            is_unv = vid_5 == "lianqi"
+            ev_s2 = {
+                "item_evaluations": [{"item_id": "T01", "max_score": 50.0, "score": sc_raw, "evaluation_status": "scored", "tier_applied": "优", "evidence_quotes": [{"verbatim_quote": txt_5[:18], "location": "第1页"}], "reasoning": "ok"}],
+                "disqualification_checks": [{"rule_id": "DQ01", "status": "unverifiable" if is_unv else "not_triggered", "evidence_quote": "", "location": "第1页", "explanation": "原页不可读" if is_unv else "符合"}],
+            }
+            ev_s3 = {
+                "audit_results": [],
+                "final_item_evaluations": ev_s2["item_evaluations"],
+                "final_disqualification_checks": ev_s2["disqualification_checks"],
+            }
+            (bd / "stage_outputs" / f"stage2_{aid_5}.json").write_text(json.dumps(ev_s2, ensure_ascii=False), encoding="utf-8")
+            (bd / "stage_outputs" / f"stage3_final_{aid_5}.json").write_text(json.dumps(ev_s3, ensure_ascii=False), encoding="utf-8")
+            (bd / "logs" / f"stage2_{aid_5}.events.jsonl").write_text(json.dumps({"thread_id": f"th_s2_v7_{i_v:02d}_1234"}) + "\n", encoding="utf-8")
+            (bd / "logs" / f"stage3_final_{aid_5}.events.jsonl").write_text(json.dumps({"thread_id": f"th_s3_v7_{i_v:02d}_1234"}) + "\n", encoding="utf-8")
+            (bd / "contestant_scorecards" / f"{vid_5}_scorecard.json").write_text(
+                json.dumps({"vendor_id": vid_5, "case_id": "BB-V7-001", "run_tag": "official", "anon_id": aid_5, "final_total": sc_100, "rank": i_v, "substantive_pass": not is_unv}),
+                encoding="utf-8",
+            )
+            mapping_5.append({"anon_id": aid_5, "vendor_id": vid_5, "display_name": vid_5})
+            sb_5.append(
+                {
+                    "rank": i_v,
+                    "anon_id": aid_5,
+                    "vendor_id": vid_5,
+                    "display_name": vid_5,
+                    "score_100": sc_100,
+                    "score_rate_pct": sc_100,
+                    "technical_score": sc_raw,
+                    "technical_max_score": 50.0,
+                    "substantive_pass": not is_unv,
+                    "disqualified_clause_count": 0,
+                    "unverifiable_disqualification_count": 1 if is_unv else 0,
+                    "triggered_disqualifications": [],
+                    "unverifiable_disqualifications": [{"rule_id": "DQ01"}] if is_unv else [],
+                }
+            )
+            anon_lines.append(f"| **第 {i_v} 名** | **{aid_5}** | **{sc_100:.1f}** | ok |")
+            unb_lines.append(f"| **第 {i_v} 名** | **{vid_5}** | **{sc_100:.1f}** | ok |")
+        (bd / "logs" / "stage1a_rubric.events.jsonl").write_text(json.dumps({"thread_id": "th_s1a_v7_9999"}) + "\n", encoding="utf-8")
+        (bd / "logs" / "stage1b_rubric.events.jsonl").write_text(json.dumps({"thread_id": "th_s1b_v7_9999"}) + "\n", encoding="utf-8")
+        salt_5 = secrets.token_hex(32)
+        b_com_5 = hashlib.sha256(json.dumps({"salt_hex": salt_5, "mapping": mapping_5}, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+        (bd / "private_blind_key.json").write_text(json.dumps({"salt_hex": salt_5, "mapping": mapping_5}, ensure_ascii=False), encoding="utf-8")
+        (bd / "final_anonymous_report.md").write_text("\n".join(anon_lines) + "\n", encoding="utf-8")
+        (bd / "final_unblinded_calibration_report.md").write_text("\n".join(unb_lines) + "\n", encoding="utf-8")
+        (bd / "final_summary.json").write_text(
+            json.dumps(
+                {
+                    "schema": "bidbench.agent_judge.v2.hardened",
+                    "generated_at_utc": "2026-12-12T12:00:00Z",
+                    "case_id": "BB-V7-001",
+                    "judge_model": "gpt-6.2-astra",
+                    "reasoning_effort": "max",
+                    "tender_sha256": t_sha,
+                    "locked_rubric_sha256": rub_sha,
+                    "blind_key_commitment_sha256": b_com_5,
+                    "dispute_threshold": 2.0,
+                    "dispute_rechecks": [],
+                    "scoreboard": sb_5,
+                    "failed_contestants": [],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        import_verified_github_release(
+            release_tag="match-BB-V7-001-run-1",
+            case_rel_dir="cases/M001_v7",
+            db_path=db_p,
+            verify_attestation=False,
+            local_bundle_dir=bd,
+            local_case_dir=case_d,
+            skip_asset_fetch=True,
+        )
+        with sqlite3.connect(db_p) as conn_chk:
+            lq_row = conn_chk.execute(
+                "SELECT disqualification_status, unverifiable_dq_count, disqualified_count, single_match_rank FROM case_submissions WHERE case_id='BB-V7-001' AND product_id='lianqi'"
+            ).fetchone()
+            assert lq_row == ("pending_verification", 1, 0, 2), f"待核验否决状态或单场名次落库错误: {lq_row}"
+
+        # 无异议单号传入不同 release_tag 试图覆写已完赛记录 -> 必须被 DB 首轮防覆盖锁拦截
+        caught_db_overwrite = False
+        try:
+            import_verified_github_release(
+                release_tag="match-BB-V7-001-run-2",
+                case_rel_dir="cases/M001_v7",
+                db_path=db_p,
+                verify_attestation=False,
+                local_bundle_dir=bd,
+                local_case_dir=case_d,
+                skip_asset_fetch=True,
+            )
+        except RuntimeError as exc_ow:
+            caught_db_overwrite = "首轮有效成绩防覆盖锁阻断" in str(exc_ow)
+        assert caught_db_overwrite, "sync_from_github.py 未拦截无异议单号覆写已完赛数据库记录！"
+
+        # 同 release_tag 幂等重导允许通过；带合法 amend_issue + amend_reason 更正导入允许通过
+        import_verified_github_release(
+            release_tag="match-BB-V7-001-run-1",
+            case_rel_dir="cases/M001_v7",
+            db_path=db_p,
+            verify_attestation=False,
+            local_bundle_dir=bd,
+            local_case_dir=case_d,
+            skip_asset_fetch=True,
+        )
+        import_verified_github_release(
+            release_tag="match-BB-V7-001-run-2",
+            case_rel_dir="cases/M001_v7",
+            db_path=db_p,
+            verify_attestation=False,
+            local_bundle_dir=bd,
+            local_case_dir=case_d,
+            skip_asset_fetch=True,
+            amend_issue=7,
+            amend_reason="原招标满分汇总笔误更正",
+        )
+
+
 if __name__ == "__main__":
     test_quote_verifier_and_short_cell_quotes()
-    print("[PASS] 1/15 严格引文核验、短单元格精确引文与无引文占位语测试通过")
+    print("[PASS] 1/16 严格引文核验、短单元格精确引文与无引文占位语测试通过")
     test_derangement_has_zero_fixed_points()
-    print("[PASS] 2/15 无不动点双置换随机测试（100轮）通过")
+    print("[PASS] 2/16 无不动点双置换随机测试（100轮）通过")
     test_bijection_dq_rules_and_score_100_rounding()
-    print("[PASS] 3/15 评分项/否决项 1:1 双射校验、无法核验页保护与 100 分制折算测试通过")
+    print("[PASS] 3/16 评分项/否决项 1:1 双射校验、无法核验页保护与 100 分制折算测试通过")
     test_gbk_zip_filename_decoding()
-    print("[PASS] 4/15 Windows GBK .zip 中文附件解码测试通过")
+    print("[PASS] 4/16 Windows GBK .zip 中文附件解码测试通过")
     test_brand_redaction_precision_and_image_metadata_stripping()
-    print("[PASS] 5/15 品牌脱敏精度（工程词零误伤/占位符分离）与 PNG AIGC 元数据剥离测试通过")
+    print("[PASS] 5/16 品牌脱敏精度（工程词零误伤/占位符分离）与 PNG AIGC 元数据剥离测试通过")
     test_dark_table_header_white_text_and_page2_disclaimer()
-    print("[PASS] 6/15 深色表头白字保护、第 2 页表格免责声明切除与 #001 五份原件实测通过")
+    print("[PASS] 6/16 深色表头白字保护、第 2 页表格免责声明切除与 #001 五份原件实测通过")
     test_scrub_check_precision_and_device_auth_ban()
-    print("[PASS] 7/15 scrub-check 示例 JWT 零误杀、真实 OpenAI/GitHub 凭证拦截与禁用公网 device_auth 测试通过")
+    print("[PASS] 7/16 scrub-check 示例 JWT 零误杀、真实 OpenAI/GitHub 凭证拦截与禁用公网 device_auth 测试通过")
     test_balance_continuity_and_submissions_lock_gate()
-    print("[PASS] 8/15 连续场次号防吞场、喜鹊零免责、欠费免责拦截与 submissions-lock 双向核验测试通过")
+    print("[PASS] 8/16 连续场次号防吞场、喜鹊零免责、欠费免责拦截与 submissions-lock 双向核验测试通过")
     test_verify_bundle_catches_tampering_and_timestamp_import()
-    print("[PASS] 9/15 verify_run_bundle 调包厂商名/删空否决/篡改评分卡拦截与 timestamp_proof 回归测试通过")
+    print("[PASS] 9/16 verify_run_bundle 调包厂商名/删空否决/篡改评分卡拦截与 timestamp_proof 回归测试通过")
     test_opc_rels_and_libreoffice_compatibility()
-    print("[PASS] 10/15 OPC 关系清洗与 LibreOffice 中文渲染字库完整率测试通过")
+    print("[PASS] 10/16 OPC 关系清洗与 LibreOffice 中文渲染字库完整率测试通过")
     test_preflight_balance_redundancy_gate()
-    print("[PASS] 11/15 开赛前 5 家账号可用余额与登录态内部运营自检测试通过")
+    print("[PASS] 11/16 开赛前 5 家账号可用余额与登录态内部运营自检测试通过")
     test_v21_six_refinements_regression()
-    print("[PASS] 12/15 外部交叉审计 6 项精修（倒序无不动点双置换/摇摆翻盘复核/无法核验否决门禁/SKILL同步）测试通过")
+    print("[PASS] 12/16 外部交叉审计 6 项精修（倒序无不动点双置换/摇摆翻盘复核/无法核验否决门禁/SKILL同步）测试通过")
     test_v20_freeze_acceptance_suite()
-    print("[PASS] 13/15 v2.0 冻结终审验收（首轮防覆盖锁/超时0分同题比较/喜鹊零免责/外部挑战快照锁与造假隔离/直连配置防劫持）测试通过")
+    print("[PASS] 13/16 v2.0 冻结终审验收（首轮防覆盖锁/超时0分同题比较/喜鹊零免责/外部挑战快照锁与造假隔离/直连配置防劫持）测试通过")
     test_v6_draw_salted_recheck_twophase_seal_and_replay_block()
-    print("[PASS] 14/15 v6 全链路修复：晚揭题加盐承诺复算、两阶段锁表交卷防换稿与跨场证据包防重放测试通过")
+    print("[PASS] 14/16 v6 全链路修复：晚揭题加盐承诺复算、两阶段锁表交卷防换稿与跨场证据包防重放测试通过")
     test_v6_github_db_sync_zeroscore_and_challenge_sqlite_lock()
-    print("[PASS] 15/15 v6 全链路修复：GitHub->SQLite 超时0分/无分入库、6处字段对齐、未结场次兼容与挑战基线持久化落库测试通过")
-    print("[ALL HARDENING TESTS PASSED] 全部 15 组蓝军与 v2.0 全链路集成回归测试 100% 通过！")
+    print("[PASS] 15/16 v6 全链路修复：GitHub->SQLite 超时0分/无分入库、6处字段对齐、未结场次兼容与挑战基线持久化落库测试通过")
+    test_v7_cross_model_blue_team_regressions()
+    print("[PASS] 16/16 v7 跨模型蓝军复审全量修复：Phase-A Rekor锚定、Run过滤、WS分片重组、DB防覆写、待核验徽章、全池去重与双端同口径测试通过")
+    print("[ALL HARDENING TESTS PASSED] 全部 16 组蓝军与 v2.0 全链路集成回归测试 100% 通过！")
