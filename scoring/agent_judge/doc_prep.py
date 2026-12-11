@@ -1145,9 +1145,13 @@ def _extract_docx_rich_dom_and_media(
 
 
 def _build_soffice_env() -> dict[str, str]:
-    """在 macOS 无头模式下为 LibreOffice 显式注入中文 Fontconfig 配置（防止回退到无中文的 NotoSansLisu 产生缺字页图）。"""
+    """在 macOS 与 Linux (Ubuntu CI) 无头模式下为 LibreOffice 显式注入中文 Fontconfig 配置
+    （确保 Windows 标书常见字体 宋体/仿宋_GB2312/微软雅黑/黑体/楷体 及缺 w:eastAsia 属性的西文字体段落 100% 映射/回退至 CJK 字库，杜绝缺字页图）。
+    """
     env = dict(os.environ)
-    if sys.platform == "darwin" and not env.get("FONTCONFIG_FILE"):
+    if env.get("FONTCONFIG_FILE"):
+        return env
+    if sys.platform == "darwin":
         fc_root = Path(tempfile.gettempdir()).resolve() / "bidbench_lo_fontconfig_v1"
         fc_cache = fc_root / "cache"
         fc_cache.mkdir(parents=True, exist_ok=True)
@@ -1165,6 +1169,75 @@ def _build_soffice_env() -> dict[str, str]:
       <string>Songti SC</string>
       <string>PingFang SC</string>
       <string>Arial Unicode MS</string>
+    </edit>
+  </match>
+</fontconfig>
+"""
+        if not fc_conf.exists() or fc_conf.read_text(encoding="utf-8") != conf_xml:
+            fc_conf.write_text(conf_xml, encoding="utf-8")
+        env["FONTCONFIG_FILE"] = str(fc_conf)
+    elif sys.platform.startswith("linux") and Path("/etc/fonts/fonts.conf").is_file():
+        fc_root = Path(tempfile.gettempdir()).resolve() / "bidbench_lo_linux_fc_v1"
+        fc_cache = fc_root / "cache"
+        fc_cache.mkdir(parents=True, exist_ok=True)
+        fc_conf = fc_root / "fonts.conf"
+        conf_xml = f"""<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+  <cachedir>{fc_cache}</cachedir>
+
+  <alias>
+    <family>SimSun</family>
+    <prefer><family>Noto Serif CJK SC</family><family>Noto Sans CJK SC</family><family>WenQuanYi Zen Hei</family></prefer>
+  </alias>
+  <alias>
+    <family>宋体</family>
+    <prefer><family>Noto Serif CJK SC</family><family>Noto Sans CJK SC</family><family>WenQuanYi Zen Hei</family></prefer>
+  </alias>
+  <alias>
+    <family>FangSong</family>
+    <prefer><family>Noto Serif CJK SC</family><family>Noto Sans CJK SC</family><family>WenQuanYi Zen Hei</family></prefer>
+  </alias>
+  <alias>
+    <family>仿宋</family>
+    <prefer><family>Noto Serif CJK SC</family><family>Noto Sans CJK SC</family><family>WenQuanYi Zen Hei</family></prefer>
+  </alias>
+  <alias>
+    <family>仿宋_GB2312</family>
+    <prefer><family>Noto Serif CJK SC</family><family>Noto Sans CJK SC</family><family>WenQuanYi Zen Hei</family></prefer>
+  </alias>
+  <alias>
+    <family>KaiTi</family>
+    <prefer><family>Noto Serif CJK SC</family><family>Noto Sans CJK SC</family><family>WenQuanYi Zen Hei</family></prefer>
+  </alias>
+  <alias>
+    <family>楷体</family>
+    <prefer><family>Noto Serif CJK SC</family><family>Noto Sans CJK SC</family><family>WenQuanYi Zen Hei</family></prefer>
+  </alias>
+  <alias>
+    <family>Microsoft YaHei</family>
+    <prefer><family>Noto Sans CJK SC</family><family>WenQuanYi Micro Hei</family><family>WenQuanYi Zen Hei</family></prefer>
+  </alias>
+  <alias>
+    <family>微软雅黑</family>
+    <prefer><family>Noto Sans CJK SC</family><family>WenQuanYi Micro Hei</family><family>WenQuanYi Zen Hei</family></prefer>
+  </alias>
+  <alias>
+    <family>SimHei</family>
+    <prefer><family>Noto Sans CJK SC</family><family>WenQuanYi Zen Hei</family></prefer>
+  </alias>
+  <alias>
+    <family>黑体</family>
+    <prefer><family>Noto Sans CJK SC</family><family>WenQuanYi Zen Hei</family></prefer>
+  </alias>
+
+  <match target="pattern">
+    <edit name="family" mode="append" binding="strong">
+      <string>Noto Sans CJK SC</string>
+      <string>Noto Serif CJK SC</string>
+      <string>WenQuanYi Zen Hei</string>
+      <string>WenQuanYi Micro Hei</string>
     </edit>
   </match>
 </fontconfig>
