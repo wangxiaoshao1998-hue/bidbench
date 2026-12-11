@@ -1,0 +1,134 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "material_sufficient_for_scoring",
+    "insufficient_material_reason",
+    "project_title",
+    "purchasing_unit",
+    "scoring_method_name",
+    "raw_total_score_in_tender",
+    "scorable_technical_max_score",
+    "min_nonzero_tier_step",
+    "aggregation_rule",
+    "aggregation_formula_description",
+    "included_items",
+    "excluded_items",
+    "disqualification_rules"
+  ],
+  "properties": {
+    "material_sufficient_for_scoring": { "type": "boolean" },
+    "insufficient_material_reason": { "type": ["string", "null"] },
+    "project_title": { "type": "string" },
+    "purchasing_unit": { "type": "string" },
+    "scoring_method_name": { "type": "string" },
+    "raw_total_score_in_tender": { "type": "number" },
+    "scorable_technical_max_score": { "type": "number" },
+    "min_nonzero_tier_step": { "type": "number" },
+    "aggregation_rule": {
+      "type": "string",
+      "enum": ["direct_sum", "weighted_formula"]
+    },
+    "aggregation_formula_description": { "type": "string" },
+    "included_items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item_id",
+          "item_name",
+          "source_clause_and_location",
+          "max_score",
+          "item_weight",
+          "scoring_mode",
+          "weight_or_calculation",
+          "requires_peer_comparison",
+          "tender_verbatim_criteria",
+          "tiers",
+          "anchoring_guide_and_required_evidence"
+        ],
+        "properties": {
+          "item_id": { "type": "string" },
+          "item_name": { "type": "string" },
+          "source_clause_and_location": { "type": "string" },
+          "max_score": { "type": "number" },
+          "item_weight": { "type": "number" },
+          "scoring_mode": {
+            "type": "string",
+            "enum": ["tiered", "deduction", "formula", "professional_judgment"]
+          },
+          "weight_or_calculation": { "type": "string" },
+          "requires_peer_comparison": { "type": "boolean" },
+          "tender_verbatim_criteria": { "type": "string" },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["tier_label", "score_rule", "condition"],
+              "properties": {
+                "tier_label": { "type": "string" },
+                "score_rule": { "type": "string" },
+                "condition": { "type": "string" }
+              }
+            }
+          },
+          "anchoring_guide_and_required_evidence": { "type": "string" }
+        }
+      }
+    },
+    "excluded_items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item_name",
+          "source_clause_and_location",
+          "max_score",
+          "exclusion_reason"
+        ],
+        "properties": {
+          "item_name": { "type": "string" },
+          "source_clause_and_location": { "type": "string" },
+          "max_score": { "type": "number" },
+          "exclusion_reason": { "type": "string" }
+        }
+      }
+    },
+    "disqualification_rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rule_id",
+          "included_in_eval",
+          "consequence_type",
+          "accumulated_threshold_count",
+          "source_clause_and_location",
+          "trigger_condition",
+          "consequence"
+        ],
+        "properties": {
+          "rule_id": { "type": "string" },
+          "included_in_eval": { "type": "boolean" },
+          "consequence_type": {
+            "type": "string",
+            "enum": [
+              "whole_bid_disqualification",
+              "item_zero_or_deduction",
+              "accumulated_threshold_disqualification"
+            ]
+          },
+          "accumulated_threshold_count": { "type": ["integer", "null"] },
+          "source_clause_and_location": { "type": "string" },
+          "trigger_condition": { "type": "string" },
+          "consequence": { "type": "string" }
+        }
+      }
+    }
+  }
+}

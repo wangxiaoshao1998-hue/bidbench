@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["clause_id", "scale_inconsistency_flags"],
+  "properties": {
+    "clause_id": { "type": "string" },
+    "scale_inconsistency_flags": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "flagged_card_id",
+          "compared_card_id",
+          "inconsistency_type",
+          "neutral_recheck_question_for_full_doc"
+        ],
+        "properties": {
+          "flagged_card_id": { "type": "string" },
+          "compared_card_id": { "type": "string" },
+          "inconsistency_type": {
+            "type": "string",
+            "enum": [
+              "same_quality_different_tier",
+              "worse_gap_higher_score",
+              "carrier_form_asymmetry"
+            ]
+          },
+          "neutral_recheck_question_for_full_doc": { "type": "string" }
+        }
+      }
+    }
+  }
+}

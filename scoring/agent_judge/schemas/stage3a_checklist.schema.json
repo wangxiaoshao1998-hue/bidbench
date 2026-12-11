@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["checklist_items"],
+  "properties": {
+    "checklist_items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "check_id",
+          "related_item_or_rule_id",
+          "related_clause_name",
+          "neutral_question",
+          "scoring_impact_rule"
+        ],
+        "properties": {
+          "check_id": { "type": "string" },
+          "related_item_or_rule_id": { "type": "string" },
+          "related_clause_name": { "type": "string" },
+          "neutral_question": { "type": "string" },
+          "scoring_impact_rule": { "type": "string" }
+        }
+      }
+    }
+  }
+}

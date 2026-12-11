@@ -1,0 +1,77 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["item_evaluations", "disqualification_checks"],
+  "properties": {
+    "item_evaluations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item_id",
+          "item_name",
+          "max_score",
+          "evaluation_status",
+          "tender_basis_and_location",
+          "evidence_quotes",
+          "search_scope_note",
+          "tier_applied",
+          "score",
+          "reasoning"
+        ],
+        "properties": {
+          "item_id": { "type": "string" },
+          "item_name": { "type": "string" },
+          "max_score": { "type": "number" },
+          "evaluation_status": {
+            "type": "string",
+            "enum": ["scored", "pending_peer_comparison", "unverifiable_page_read_error"]
+          },
+          "tender_basis_and_location": { "type": "string" },
+          "evidence_quotes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["verbatim_quote", "location"],
+              "properties": {
+                "verbatim_quote": { "type": "string" },
+                "location": { "type": "string" }
+              }
+            }
+          },
+          "search_scope_note": { "type": "string" },
+          "tier_applied": { "type": "string" },
+          "score": { "type": ["number", "null"] },
+          "reasoning": { "type": "string" }
+        }
+      }
+    },
+    "disqualification_checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rule_id",
+          "status",
+          "evidence_quote",
+          "location",
+          "explanation"
+        ],
+        "properties": {
+          "rule_id": { "type": "string" },
+          "status": {
+            "type": "string",
+            "enum": ["not_triggered", "triggered", "unverifiable"]
+          },
+          "evidence_quote": { "type": "string" },
+          "location": { "type": "string" },
+          "explanation": { "type": "string" }
+        }
+      }
+    }
+  }
+}

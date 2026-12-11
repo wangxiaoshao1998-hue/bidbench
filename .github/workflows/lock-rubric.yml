@@ -1,0 +1,410 @@
+# 正式仓库部署路径: .github/workflows/lock-rubric.yml
+# 作用: 抽题确定招标文件后、5 家 AI 标书软件开始生成 .docx 之前，在 GitHub Actions 公开裸机上
+#       先核验零成稿与订阅号沙盒连通性，将起跑记录签入 Sigstore Rekor 透明账本，随后执行
+#       `Stage 1A ∥ 1B (-> 1C)` 双盲提表与抽题门槛 6（可评技术满分 >= 30 分）核验，
+#       永久归档至 GitHub Release 并自动回写仓库。
+
+name: "BidBench Step 1: Pre-Generation Blind Rubric Lock"
+
+on:
+  workflow_dispatch:
+    inputs:
+      case_dir:
+        description: "待锁表场次目录（如 cases/M002_...，此时 submissions/ 下必须尚无任何文件）"
+        required: true
+        type: string
+      auth_mode:
+        description: "认证通道（secret_only=读取加密订阅凭证 CODEX_AUTH_JSON_B64；api_key=应急读取 OPENAI_API_KEY；公网禁用设备码）"
+        required: false
+        type: choice
+        default: "secret_only"
+        options:
+          - "secret_only"
+          - "api_key"
+      judge_model:
+        description: "官方裁判模型（默认 gpt-6.2-astra）"
+        required: false
+        type: string
+        default: "gpt-6.2-astra"
+      reasoning_effort:
+        description: "推理强度（默认 max）"
+        required: false
+        type: string
+        default: "max"
+      min_tech_max:
+        description: "抽题门槛 6：最低可评纯技术方案满分（默认 30.0）"
+        required: false
+        type: string
+        default: "30.0"
+      commit_to_repo:
+        description: "锁表完成后是否自动将 locked_rubric_v2.json 提交回仓库"
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: bidbench-official-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+env:
+  PINNED_CODEX_NPM_VERSION: "0.175.0"
+  PINNED_PYPDF_VERSION: "5.1.0"
+  PINNED_PILLOW_VERSION: "11.0.0"
+
+jobs:
+  prelock-case-rubric:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact public commit (without global LFS pull)
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: Pull Git LFS tender attachments for target case only
+        env:
+          INPUT_CASE_DIR: ${{ inputs.case_dir }}
+        run: |
+          CLEAN_DIR="$(python3 -c 'import os; from pathlib import Path; r=Path.cwd().resolve(); p=(r / os.environ["INPUT_CASE_DIR"].strip()).resolve(); assert p.is_relative_to(r) and p != r and p.is_dir(), f"Invalid case_dir: {p}"; print(p.relative_to(r).as_posix())')"
+          echo "CLEAN_CASE_DIR=${CLEAN_DIR}" >> "${GITHUB_ENV}"
+          git lfs install --local --skip-smudge
+          git lfs pull --include="${CLEAN_DIR}/input/**,${CLEAN_DIR}/input/*" --exclude="**/videos/**"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PDF tools, bubblewrap, CJK fonts & pinned OpenAI Codex CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libreoffice fonts-noto-cjk fonts-wqy-zenhei fonts-wqy-microhei poppler-utils bubblewrap git-lfs
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 2>/dev/null || true
+          npm install -g "@openai/codex@${PINNED_CODEX_NPM_VERSION}"
+          python3 -m pip install "pypdf==${PINNED_PYPDF_VERSION}" "pillow==${PINNED_PILLOW_VERSION}"
+
+      - name: "[Pre-Lock 0 · 零成稿与原件指纹硬门禁] 校验尚无任何参评文件并核对盲抽原件哈希"
+        env:
+          REPO_IS_PRIVATE: ${{ github.event.repository.private }}
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR || inputs.case_dir }}
+          INPUT_JUDGE_MODEL: ${{ inputs.judge_model }}
+          INPUT_REASONING_EFFORT: ${{ inputs.reasoning_effort }}
+          INPUT_MIN_TECH_MAX: ${{ inputs.min_tech_max }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess, sys
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path.cwd().resolve()))
+          from scoring.doc_parser import compute_tender_bundle_sha256
+
+          case_dir = Path(os.environ["INPUT_CASE_DIR"]).resolve()
+          repo_root = Path.cwd().resolve()
+          if not case_dir.is_relative_to(repo_root) or not case_dir.exists():
+              raise ValueError(f"非法的 case_dir 路径: {case_dir}")
+
+          cfg_p = case_dir / "case-config.json"
+          if not cfg_p.is_file():
+              raise FileNotFoundError(f"缺少 case-config.json: {cfg_p}")
+          cfg = json.loads(cfg_p.read_text(encoding="utf-8"))
+          case_id = str(cfg.get("case_id") or case_dir.name)
+          season_track = str(cfg.get("season_track") or "official_season_v1")
+          if season_track != "pilot_calibration_v0" and os.environ.get("REPO_IS_PRIVATE", "").lower() == "true":
+              raise RuntimeError(
+                  "[违规阻断 · 决策 1A] 正式赛季场次 (official_season_v1) 严禁在 Private 私有仓库下执行云端锁表！"
+                  "请先将仓库切换为 Public，确保赛前锁表证据包 100% 写入全球不可删 Sigstore Rekor 透明账本（杜绝私有转公开后验签死锁）。"
+              )
+
+          # 硬门禁 1: 开写前锁表时刻，submissions/ 下严禁存在任何非隐藏参评文件（含 .docx / .doc / .pdf / .zip）
+          subs_dir = case_dir / "submissions"
+          existing_subs = (
+              sorted(
+                  p.relative_to(subs_dir).as_posix()
+                  for p in subs_dir.rglob("*")
+                  if p.is_file() and not p.name.startswith(".")
+              )
+              if subs_dir.exists()
+              else []
+          )
+          if existing_subs:
+              raise RuntimeError(
+                  f"[违规阻断] 开写前锁表阶段检测到 submissions/ 已存在参评文件 {existing_subs}，违反『先锁表、后生成』零信任铁律！"
+              )
+
+          # 硬门禁 2: 调用全链路唯一公共算法校验 input/ 全部原件非 LFS 指针并核对盲抽报告 SHA-256
+          combined_tender_sha, rel_input_files = compute_tender_bundle_sha256(case_dir / "input")
+          input_files = {f"input/{k}": v for k, v in rel_input_files.items()}
+          input_sha_set = set(rel_input_files.values())
+
+          if cfg.get("tender_sha256") and combined_tender_sha != cfg["tender_sha256"]:
+              raise RuntimeError(
+                  f"input/ 招标包聚合哈希 ({combined_tender_sha}) 与 case-config.json ({cfg['tender_sha256']}) 不符！"
+              )
+
+          draw_batch = str(cfg.get("draw_batch") or "").strip()
+          q_iid = cfg.get("qianlima_info_id")
+          sel_rep_p = repo_root / "runs" / draw_batch / "selection-report.json" if draw_batch else None
+          if season_track != "pilot_calibration_v0":
+              if not sel_rep_p or not sel_rep_p.is_file():
+                  raise FileNotFoundError(
+                      f"正式赛季场次必须在公开仓库提交对应抽题复核报告 runs/{draw_batch}/selection-report.json，禁止跳过盲抽原件对账！"
+                  )
+          if sel_rep_p and sel_rep_p.is_file() and q_iid is not None:
+              sel_rep = json.loads(sel_rep_p.read_text(encoding="utf-8"))
+              matched = [s for s in sel_rep.get("selected", []) if int(s.get("info_id", -1)) == int(q_iid)]
+              if not matched:
+                  raise RuntimeError(f"runs/{draw_batch}/selection-report.json 入选名单中未找到千里马 ID {q_iid}！")
+              win = matched[0]
+              if win.get("primary_file_sha256") and win["primary_file_sha256"] not in input_sha_set:
+                  raise RuntimeError(f"中签主招标文件 SHA-256 ({win['primary_file_sha256']}) 未出现在 {case_dir}/input 中！")
+              for att in win.get("attachments", []):
+                  if att.get("downloaded") and att.get("sha256") and att["sha256"] not in input_sha_set:
+                      raise RuntimeError(f"中签附属附件 {att.get('file_name')} ({att['sha256']}) 漏拷入 {case_dir}/input！")
+
+          codex_ver = subprocess.check_output(["codex", "--version"], text=True).strip()
+          safe_cid = re.sub(r"[^A-Za-z0-9._-]+", "", case_id) or "case"
+          prelock_rel_tag = f"prelock-{safe_cid}-run-{os.environ['GITHUB_RUN_ID']}-a{os.environ['GITHUB_RUN_ATTEMPT']}"
+
+          anchor = {
+              "event": "bidbench_pregeneration_rubric_lock_started",
+              "started_at_utc": datetime.now(timezone.utc).isoformat(),
+              "github_repository": os.environ["GITHUB_REPOSITORY"],
+              "github_commit_sha": os.environ["GITHUB_SHA"],
+              "github_run_id": os.environ["GITHUB_RUN_ID"],
+              "github_run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "prelock_release_tag": prelock_rel_tag,
+              "case_id": case_id,
+              "case_dir": os.environ["INPUT_CASE_DIR"],
+              "judge_model": os.environ["INPUT_JUDGE_MODEL"],
+              "reasoning_effort": os.environ["INPUT_REASONING_EFFORT"],
+              "min_tech_max_gate": float(os.environ["INPUT_MIN_TECH_MAX"]),
+              "codex_version": codex_ver,
+              "zero_submissions_present_at_lock_time": True,
+              "existing_submission_filenames": [],
+              "skill_sha256": hashlib.sha256(Path("scoring/agent_judge/SKILL.md").read_bytes()).hexdigest(),
+              "orchestrator_sha256": hashlib.sha256(Path("scoring/agent_judge/orchestrator.py").read_bytes()).hexdigest(),
+              "tender_bundle_sha256": combined_tender_sha,
+              "tender_inputs_sha256": input_files,
+          }
+          Path("prelock-start-anchor.json").write_text(json.dumps(anchor, ensure_ascii=False, indent=2), encoding="utf-8")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as ef:
+              ef.write(f"CASE_ID={case_id}\n")
+              ef.write(f"PRELOCK_REL_TAG={prelock_rel_tag}\n")
+          PY
+
+      - name: "[Subscription Auth] 在签入 Rekor 前校验内存隔离盘专用订阅凭证余量与沙盒连通性"
+        env:
+          INPUT_AUTH_MODE: ${{ inputs.auth_mode }}
+          INPUT_JUDGE_MODEL: ${{ inputs.judge_model }}
+          CODEX_AUTH_JSON_B64: ${{ secrets.CODEX_AUTH_JSON_B64 }}
+          CODEX_ACCESS_TOKEN: ${{ secrets.CODEX_ACCESS_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          RAM_CODEX_HOME="$(mktemp -d /dev/shm/bb_codex_home_XXXXXX)"
+          chmod 700 "${RAM_CODEX_HOME}"
+          echo "CODEX_HOME=${RAM_CODEX_HOME}" >> "${GITHUB_ENV}"
+          python3 -u scoring/agent_judge/codex_sub_helper.py ci-auth \
+            --mode "${INPUT_AUTH_MODE}" \
+            --codex-home "${RAM_CODEX_HOME}" \
+            --model "${INPUT_JUDGE_MODEL}"
+          echo "PRELOCK_ANCHOR_SEALED=true" >> "${GITHUB_ENV}"
+
+      - name: Attest pre-lock start anchor to Sigstore Rekor
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "prelock-start-anchor.json"
+
+      - name: "[Stage 1A ∥ 1B] 执行双盲平行提表与抽题门槛 6 核验"
+        env:
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR || inputs.case_dir }}
+          INPUT_JUDGE_MODEL: ${{ inputs.judge_model }}
+          INPUT_REASONING_EFFORT: ${{ inputs.reasoning_effort }}
+          INPUT_MIN_TECH_MAX: ${{ inputs.min_tech_max }}
+        run: |
+          python3 -u scoring/agent_judge/orchestrator.py \
+            --case-dir "${INPUT_CASE_DIR}" \
+            --out-dir "rubric_lock_output" \
+            --model "${INPUT_JUDGE_MODEL}" \
+            --effort "${INPUT_REASONING_EFFORT}" \
+            --min-tech-max "${INPUT_MIN_TECH_MAX}" \
+            --lock-rubric-only \
+            --no-resume
+
+      - name: 凭证零泄漏扫描与锁定评分表打包公证
+        env:
+          INPUT_CASE_DIR: ${{ inputs.case_dir }}
+        run: |
+          cp prelock-start-anchor.json rubric_lock_output/prelock-start-anchor.json
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          cp = Path("rubric_lock_output/rubric_prelock_commitment.json")
+          obj = json.loads(cp.read_text(encoding="utf-8"))
+          obj["prelock_github_repository"] = os.environ["GITHUB_REPOSITORY"]
+          obj["prelock_github_run_id"] = os.environ["GITHUB_RUN_ID"]
+          obj["prelock_github_run_attempt"] = os.environ["GITHUB_RUN_ATTEMPT"]
+          obj["prelock_commit_sha"] = os.environ["GITHUB_SHA"]
+          obj["prelock_release_tag"] = os.environ["PRELOCK_REL_TAG"]
+          cp.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+          python3 -u scoring/agent_judge/codex_sub_helper.py scrub-check --dir "rubric_lock_output"
+
+          mkdir -p /tmp/bb_prelock_stage rubric_bundle
+          cp rubric_lock_output/stage_outputs/stage1_locked_rubric.json /tmp/bb_prelock_stage/locked_rubric_v2.json
+          cp rubric_lock_output/stage_outputs/stage1_locked_rubric.md   /tmp/bb_prelock_stage/locked_rubric_v2.md
+          cp rubric_lock_output/rubric_prelock_commitment.json          /tmp/bb_prelock_stage/rubric_prelock_commitment.json
+
+          cp prelock-start-anchor.json \
+             rubric_lock_output/rubric_prelock_commitment.json \
+             rubric_lock_output/stage_outputs/stage1_*.json \
+             rubric_lock_output/stage_outputs/stage1_*.md \
+             rubric_bundle/
+          cp -R rubric_lock_output/logs rubric_bundle/logs
+          python3 -u scoring/agent_judge/codex_sub_helper.py scrub-check --dir "rubric_bundle"
+          tar -czf rubric-prelock-bundle.tar.gz -C rubric_bundle .
+
+      - name: Attest locked rubric bundle to Sigstore Rekor
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "rubric-prelock-bundle.tar.gz"
+
+      - name: Upload locked rubric evidence artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rubric-prelock-${{ github.run_id }}
+          path: rubric-prelock-bundle.tar.gz
+          retention-days: 90
+
+      - name: Archive locked rubric bundle permanently to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR || inputs.case_dir }}
+        run: |
+          echo "PRELOCK_VERIFIED=true" >> "${GITHUB_ENV}"
+          REL_TAG="${PRELOCK_REL_TAG}"
+          if ! gh release view "${REL_TAG}" >/dev/null 2>&1; then
+            gh release create "${REL_TAG}" \
+              rubric-prelock-bundle.tar.gz \
+              prelock-start-anchor.json \
+              /tmp/bb_prelock_stage/locked_rubric_v2.md \
+              --title "BidBench Pre-Lock Rubric · ${CASE_ID} (Run ${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT})" \
+              --notes "Pre-generation zero-submission blind rubric lock for \`${INPUT_CASE_DIR}\` (commit \`${GITHUB_SHA}\`)."
+          else
+            gh release upload "${REL_TAG}" \
+              rubric-prelock-bundle.tar.gz \
+              prelock-start-anchor.json \
+              /tmp/bb_prelock_stage/locked_rubric_v2.md \
+              --clobber
+          fi
+
+      - name: Commit locked rubric to repository before submission generation
+        if: ${{ inputs.commit_to_repo }}
+        env:
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR || inputs.case_dir }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          BRANCH_NAME="${GITHUB_REF_NAME:-main}"
+          CLEAN_DIR="${INPUT_CASE_DIR%/}"
+          PUSHED=0
+          for attempt in 1 2 3 4 5; do
+            git fetch origin "${BRANCH_NAME}"
+            git reset --hard "origin/${BRANCH_NAME}"
+            cp /tmp/bb_prelock_stage/locked_rubric_v2.json        "${CLEAN_DIR}/locked_rubric_v2.json"
+            cp /tmp/bb_prelock_stage/locked_rubric_v2.md          "${CLEAN_DIR}/locked_rubric_v2.md"
+            cp /tmp/bb_prelock_stage/rubric_prelock_commitment.json "${CLEAN_DIR}/rubric_prelock_commitment.json"
+            git add "${CLEAN_DIR}/locked_rubric_v2.json" \
+                    "${CLEAN_DIR}/locked_rubric_v2.md" \
+                    "${CLEAN_DIR}/rubric_prelock_commitment.json"
+            if git diff --cached --quiet; then
+              PUSHED=1
+              break
+            fi
+            git commit -m "chore(rubric-lock): pre-lock blind rubric for ${CLEAN_DIR} [run ${GITHUB_RUN_ID}]"
+            if git push origin "HEAD:${BRANCH_NAME}"; then
+              PUSHED=1
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          if [ "${PUSHED}" -ne 1 ]; then
+            echo "[FATAL] git push 重试 5 次仍失败！" >&2
+            exit 1
+          fi
+
+      - name: "[Gate-6 Skip / Abort Receipt] 若未过门槛 6 或锁表中途异常，签发公开跳过/中止凭据"
+        if: (failure() || cancelled()) && env.PRELOCK_ANCHOR_SEALED == 'true' && env.PRELOCK_VERIFIED != 'true'
+        env:
+          INPUT_CASE_DIR: ${{ inputs.case_dir }}
+          INPUT_MIN_TECH_MAX: ${{ inputs.min_tech_max }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          anchor_p = Path("prelock-start-anchor.json")
+          s1_p = Path("rubric_lock_output/stage_outputs/stage1_locked_rubric.json")
+          tech_max = None
+          mat_ok = None
+          status = "prelock_aborted"
+          if s1_p.is_file():
+              rub = json.loads(s1_p.read_text(encoding="utf-8"))
+              tech_max = rub.get("scorable_technical_max_score")
+              mat_ok = rub.get("material_sufficient_for_scoring", True)
+              if mat_ok is False:
+                  status = "skipped_insufficient_tender_material"
+              elif tech_max is not None and float(tech_max) < float(os.environ.get("INPUT_MIN_TECH_MAX", "30.0")):
+                  status = "skipped_gate6_tech_max_below_threshold"
+
+          receipt = {
+              "event": "bidbench_pregeneration_rubric_lock_uncompleted",
+              "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
+              "github_repository": os.environ["GITHUB_REPOSITORY"],
+              "github_run_id": os.environ["GITHUB_RUN_ID"],
+              "case_dir": os.environ["INPUT_CASE_DIR"],
+              "prelock_anchor_sha256": hashlib.sha256(anchor_p.read_bytes()).hexdigest() if anchor_p.exists() else None,
+              "scorable_technical_max_score": tech_max,
+              "material_sufficient_for_scoring": mat_ok,
+              "min_tech_max_gate": float(os.environ.get("INPUT_MIN_TECH_MAX", "30.0")),
+              "status": status,
+          }
+          Path("prelock-uncompleted-receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
+          PY
+
+      - name: Attest Gate-6 skip / pre-lock abort receipt to Sigstore Rekor
+        if: (failure() || cancelled()) && !github.event.repository.private && hashFiles('prelock-uncompleted-receipt.json') != ''
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "prelock-uncompleted-receipt.json"
+
+      - name: Upload Gate-6 skip / pre-lock abort receipt
+        if: (failure() || cancelled()) && hashFiles('prelock-uncompleted-receipt.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: rubric-prelock-receipt-${{ github.run_id }}
+          path: prelock-uncompleted-receipt.json
+          retention-days: 90
+
+      - name: "[Cleanup] 自动回写续期订阅令牌并物理粉碎内存隔离盘"
+        if: always()
+        env:
+          GH_SECRET_ROTATION_PAT: ${{ secrets.GH_SECRET_ROTATION_PAT }}
+        run: |
+          if [ -n "${CODEX_HOME:-}" ] && [ -d "${CODEX_HOME}" ]; then
+            python3 -u scoring/agent_judge/codex_sub_helper.py maybe-rotate-secret \
+              --codex-home "${CODEX_HOME}" \
+              --repo "${GITHUB_REPOSITORY}" || true
+            find "${CODEX_HOME}" -type f -exec shred -u {} + 2>/dev/null || true
+            rm -rf "${CODEX_HOME}"
+          fi

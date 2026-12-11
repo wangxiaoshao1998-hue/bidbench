@@ -1,0 +1,25 @@
+# 严禁任何账号登录凭证或环境变量文件入库
+auth.json
+*auth.json*
+*CODEX_AUTH*
+.codex/
+.bidbench_codex_sub/
+.env
+.env.*
+
+# 盲抽未入选废件防膨胀（仅保留 SHA-256 指纹与中签 cases/*/input/ 原件）
+runs/*/attachments/
+
+# 临时运行产物
+__pycache__/
+*.py[cod]
+.DS_Store
+rubric_lock_output/
+judging_output/
+bundle_prep/
+rubric_bundle/
+prelock-start-anchor.json
+prelock-uncompleted-receipt.json
+start-anchor.json
+aborted-run-receipt.json
+*.tar.gz

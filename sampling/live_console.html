@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>BidBench · 每日技术标公开抽题实时审计台</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px;
+    height: 720px;
+    overflow: hidden;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, sans-serif;
+    background: #F5F4EE;
+    color: #152822;
+  }
+  .app {
+    display: flex;
+    flex-direction: column;
+    width: 1280px;
+    height: 720px;
+  }
+  /* 顶部深绿审计栏 */
+  .topbar {
+    height: 54px;
+    background: #17332A;
+    color: #F5F4EE;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 22px;
+    flex-shrink: 0;
+  }
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .brand-name { font-size: 20px; font-weight: 700; letter-spacing: 0.4px; }
+  .brand-sub { font-size: 13px; color: #B9D4C9; }
+  .clock-box {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-family: "SF Mono", "Menlo", monospace;
+    font-size: 14px;
+    background: rgba(255,255,255,0.09);
+    padding: 6px 14px;
+    border-radius: 6px;
+  }
+  .live-dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #4ADE80;
+    margin-right: 6px;
+    box-shadow: 0 0 8px #4ADE80;
+  }
+  .live-badge {
+    font-size: 13px;
+    font-weight: 600;
+    color: #DDF7E8;
+    display: flex;
+    align-items: center;
+  }
+  /* 步骤条 */
+  .stepper {
+    height: 40px;
+    background: #ECEAE0;
+    border-bottom: 1px solid #D8D5C8;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 22px;
+    flex-shrink: 0;
+  }
+  .steps {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .step-pill {
+    font-size: 12px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    background: #E2DFD3;
+    color: #5C6B65;
+    font-weight: 500;
+  }
+  .step-pill.done {
+    background: #D7EBE0;
+    color: #164836;
+  }
+  .step-pill.active {
+    background: #17332A;
+    color: #FFFFFF;
+    font-weight: 600;
+  }
+  .selected-counter {
+    font-size: 13px;
+    font-weight: 600;
+    color: #17332A;
+    background: #FFFFFF;
+    border: 1px solid #C9D9D1;
+    padding: 4px 12px;
+    border-radius: 6px;
+  }
+  /* 主体左右分屏 */
+  .main {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  .left-pane {
+    width: 740px;
+    padding: 16px 18px 14px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow: hidden;
+  }
+  .right-pane {
+    width: 540px;
+    background: #101B18;
+    color: #D2E3DC;
+    display: flex;
+    flex-direction: column;
+    border-left: 2px solid #243C35;
+  }
+  .term-header {
+    height: 34px;
+    background: #172722;
+    border-bottom: 1px solid #263E37;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #93B4A7;
+    font-family: "SF Mono", "Menlo", monospace;
+    flex-shrink: 0;
+  }
+  .term-body {
+    flex: 1;
+    padding: 10px 14px;
+    overflow: hidden;
+    font-family: "SF Mono", "Menlo", "PingFang SC", monospace;
+    font-size: 11.5px;
+    line-height: 1.52;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  .log-line {
+    white-space: pre-wrap;
+    word-break: break-all;
+    margin-bottom: 3px;
+  }
+  .log-ts { color: #679082; }
+  .log-ok { color: #6EE7B7; }
+  .log-req { color: #93C5FD; }
+  .log-warn { color: #FCD34D; }
+  .log-hash { color: #C4B5FD; }
+
+  /* 左侧主卡片 */
+  .card {
+    background: #FFFFFF;
+    border: 1px solid #DCD9CE;
+    border-radius: 12px;
+    padding: 16px 20px;
+    box-shadow: 0 2px 10px rgba(23,51,42,0.04);
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .card-kicker {
+    font-size: 12px;
+    font-weight: 600;
+    color: #2A624E;
+    letter-spacing: 0.4px;
+    margin-bottom: 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .card-title {
+    font-size: 22px;
+    font-weight: 700;
+    color: #132A22;
+    line-height: 1.3;
+    margin-bottom: 8px;
+  }
+  .card-sub {
+    font-size: 13.5px;
+    color: #465B53;
+    line-height: 1.55;
+    margin-bottom: 12px;
+  }
+  .mint-box {
+    background: #EBF4EE;
+    border: 1px solid #CBE3D4;
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 13px;
+    color: #173D2E;
+    line-height: 1.55;
+  }
+  .mono { font-family: "SF Mono", "Menlo", monospace; font-size: 12px; word-break: break-all; }
+  .progress-track {
+    width: 100%;
+    height: 12px;
+    background: #E5E7E1;
+    border-radius: 999px;
+    overflow: hidden;
+    margin: 10px 0 8px 0;
+  }
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #1D5A44, #34A874);
+    transition: width 0.2s ease;
+  }
+  .kv-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 14px;
+    margin-top: 8px;
+  }
+  .kv-item {
+    background: #F8F7F2;
+    border: 1px solid #E5E2D7;
+    border-radius: 8px;
+    padding: 8px 11px;
+  }
+  .kv-label { font-size: 11px; color: #677A73; margin-bottom: 2px; }
+  .kv-val { font-size: 13px; font-weight: 600; color: #152D25; }
+
+  .countdown-hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: #17332A;
+    color: #FFFFFF;
+    border-radius: 10px;
+    padding: 14px 18px;
+    margin: 10px 0;
+  }
+  .countdown-num {
+    font-family: "SF Mono", "Menlo", monospace;
+    font-size: 36px;
+    font-weight: 700;
+    color: #6EE7B7;
+  }
+
+  /* 验件视图 */
+  .inspect-split {
+    display: flex;
+    gap: 14px;
+    flex: 1;
+    min-height: 0;
+    margin-top: 6px;
+  }
+  .inspect-info {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .inspect-preview {
+    width: 245px;
+    background: #F4F3EC;
+    border: 1px solid #D5D2C6;
+    border-radius: 8px;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .inspect-preview img {
+    width: 100%;
+    height: 295px;
+    object-fit: cover;
+    object-position: top;
+    border: 1px solid #CCC;
+    border-radius: 4px;
+    background: #FFF;
+  }
+  .preview-cap {
+    font-size: 11px;
+    color: #495F57;
+    margin-top: 4px;
+    text-align: center;
+  }
+  .doc-excerpt-box {
+    width: 100%;
+    height: 295px;
+    background: #FFFFFF;
+    border: 1px solid #D4D8D2;
+    border-radius: 4px;
+    padding: 8px;
+    font-size: 11px;
+    line-height: 1.5;
+    color: #243831;
+    overflow: hidden;
+  }
+  .gates-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .gate-chip {
+    font-size: 12px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    font-weight: 600;
+    background: #F1F0EA;
+    color: #6B7B74;
+    border: 1px solid #DDDAD0;
+  }
+  .gate-chip.pass { background: #E4F5EB; color: #145339; border-color: #B6E0C7; }
+  .gate-chip.fail { background: #FDECEC; color: #9B1C1C; border-color: #F4B8B8; }
+
+  .verdict-banner {
+    padding: 8px 12px;
+    border-radius: 8px;
+    font-size: 13.5px;
+    font-weight: 700;
+  }
+  .verdict-banner.ok { background: #164836; color: #FFFFFF; }
+  .verdict-banner.skip { background: #92400E; color: #FFFFFF; }
+  .verdict-banner.pending { background: #E7EFEA; color: #1E4D3B; }
+
+  .final-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    margin-top: 6px;
+  }
+  .final-table th {
+    text-align: left;
+    background: #ECEFE9;
+    color: #1F4034;
+    padding: 6px 8px;
+    border-bottom: 1px solid #CFD8D2;
+  }
+  .final-table td {
+    padding: 6px 8px;
+    border-bottom: 1px solid #ECEAE2;
+    vertical-align: top;
+    color: #1A2F27;
+  }
+
+  /* 底部条 */
+  .footer {
+    height: 30px;
+    background: #E8E5DA;
+    border-top: 1px solid #D6D2C5;
+    padding: 0 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: #4D5E57;
+    flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <div class="brand">
+      <span class="brand-name">BidBench</span>
+      <span class="brand-sub" id="hdr-sub">技术标每日公开抽题 · 实时审计录像</span>
+    </div>
+    <div class="clock-box">
+      <span id="hdr-clock">北京时间 --:--:--</span>
+      <span>|</span>
+      <span id="hdr-elapsed">已录 00:00</span>
+    </div>
+    <div class="live-badge">
+      <span class="live-dot"></span>
+      <span id="hdr-status">真实接口运行中 · 未剪辑</span>
+    </div>
+  </div>
+
+  <div class="stepper">
+    <div class="steps" id="steps-bar">
+      <span class="step-pill" data-s="1">1. 全量拉池</span>
+      <span class="step-pill" data-s="2">2. 锁指纹等开奖</span>
+      <span class="step-pill" data-s="3">3. 双节点验签排号</span>
+      <span class="step-pill" data-s="4">4. 五门禁逐条验件</span>
+      <span class="step-pill" data-s="5">5. 封存结果与自检</span>
+    </div>
+    <div class="selected-counter" id="sel-counter">已入选：0 / 1 题</div>
+  </div>
+
+  <div class="main">
+    <div class="left-pane">
+      <div class="card" id="stage-card">
+        <div class="card-kicker"><span>初始化</span></div>
+        <div class="card-title">正在启动 BidBench 每日抽题实时审计任务…</div>
+        <div class="card-sub">全流程使用千里马公开 MCP 接口与全球公开 drand 随机信标，右侧同步输出真实请求日志。</div>
+      </div>
+    </div>
+
+    <div class="right-pane">
+      <div class="term-header">
+        <span>LIVE AUDIT TERMINAL · 真实请求流水（凭据已脱敏）</span>
+        <span id="log-count">0 条记录</span>
+      </div>
+      <div class="term-body" id="term-body"></div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span id="ftr-left">协议版本 v1.1 · 先锁候选池名单指纹，再等未来一期 drand 开奖，零人工挑题</span>
+    <span>外部独立复核命令：python3 recheck.py --online</span>
+  </div>
+</div>
+
+<script>
+function esc(s) {
+  return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+
+function renderStage(st) {
+  const card = document.getElementById("stage-card");
+  const s = st.stage || 1;
+
+  // Stepper pills
+  document.querySelectorAll(".step-pill").forEach(el => {
+    const n = Number(el.dataset.s);
+    el.className = "step-pill" + (n < s ? " done" : (n === s ? " active" : ""));
+  });
+  const targetSel = st.target_selected || 1;
+  const cdates = Array.isArray(st.covered_dates) && st.covered_dates.length > 0 ? st.covered_dates : [st.target_date || ""];
+  const dateSpan = cdates.length > 1 ? `${cdates[0]}..${cdates[cdates.length - 1]}（${cdates.length}日合池）` : (cdates[0] || "");
+  document.getElementById("sel-counter").textContent = `已入选：${st.selected_count || 0} / ${targetSel} 题`;
+  document.getElementById("hdr-sub").textContent = `${dateSpan} 全国招标公告 · 规则 ${st.protocol_version || "v1.1"}`;
+  document.getElementById("ftr-left").textContent = `协议版本 ${st.protocol_version || "v1.1"} · 先锁候选名单指纹，再等未来一期 drand 开奖，命中 ${targetSel} 题即停`;
+  document.getElementById("hdr-clock").textContent = `北京时间 ${st.beijing_now || "--:--:--"}`;
+  document.getElementById("hdr-elapsed").textContent = `原速已录 ${st.elapsed_str || "00:00"}`;
+  if (st.done) {
+    document.getElementById("hdr-status").textContent = "本轮抽题与复算已完成";
+  }
+
+  if (s === 1) {
+    const p = st.pool_progress || {};
+    const pct = p.total_pages ? Math.min(100, Math.round((p.done_pages || 0) * 100 / p.total_pages)) : 0;
+    card.innerHTML = `
+      <div class="card-kicker"><span>阶段 1 · 全量拉取公开招标候选池</span><span>接口：aimcp.qianlima.com</span></div>
+      <div class="card-title">正在全量拉取 ${esc(dateSpan)} 全国合规招标公告</div>
+      <div class="card-sub">使用外部任何人可复查的千里马公开 MCP 接口，按 100 条/页全量拉取并做缺页自动校验。</div>
+      <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+      <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:600;color:#184534;margin-bottom:10px;">
+        <span>分页进度：${p.done_pages || 0} / ${p.total_pages || "?"} 页（${pct}%）</span>
+        <span>已拉取：${p.fetched_rows || 0} / 报告总数 ${p.row_count || "?"}</span>
+      </div>
+      <div class="kv-grid">
+        <div class="kv-item"><div class="kv-label">公告类型与附件</div><div class="kv-val">公告-招标公告 · 仅有附件</div></div>
+        <div class="kv-item"><div class="kv-label">采购方式口径</div><div class="kv-val">公开招标 / 邀请 / 谈判磋商</div></div>
+        <div class="kv-item"><div class="kv-label">附件全文词组1（评分）</div><div class="kv-val">评分标准 / 评标办法 / 评分细则…</div></div>
+        <div class="kv-item"><div class="kv-label">附件全文词组2（技术）</div><div class="kv-val">技术方案 / 技术标 / 施工组织…</div></div>
+      </div>
+      <div class="mint-box" style="margin-top:auto;">
+        缺页重拉校验：已触发重试 <b>${p.retries || 0}</b> 次 · 完成后将按千里马信息 ID 升序唯一编号，生成不可篡改的 pool.csv。
+      </div>
+    `;
+  } else if (s === 2) {
+    const c = st.commitment || {};
+    const rem = Math.max(0, Number(st.countdown_sec || 0));
+    card.innerHTML = `
+      <div class="card-kicker"><span>阶段 2 · 先封存完整名单，再等未来一期开奖</span><span>Commit-before-Reveal</span></div>
+      <div class="card-title">候选池 ${c.pool_count || 0} 条唯一公告已封存，正在等待全球公证号开奖</div>
+      <div class="card-sub">名单指纹已在目标期号开奖<b>之前</b>写盘锁定。开奖倒计时结束前，全宇宙无人知晓该期随机结果。</div>
+      <div class="countdown-hero">
+        <div>
+          <div style="font-size:12px;color:#A7D7C5;">锁定未来 drand 主网期号</div>
+          <div style="font-size:22px;font-weight:700;margin-top:2px;">第 ${esc(c.target_round)} 期</div>
+          <div style="font-size:12px;color:#C8E6DB;margin-top:2px;">预计开奖：${esc(c.target_round_time_cst)}</div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:12px;color:#A7D7C5;">距离开奖倒计时</div>
+          <div class="countdown-num">${rem.toFixed(1)}s</div>
+        </div>
+      </div>
+      <div class="kv-item" style="margin-bottom:8px;">
+        <div class="kv-label">已封存 pool.csv 完整 SHA-256 指纹（开奖前锁定）</div>
+        <div class="mono" style="color:#153F2F;font-weight:600;">${esc(c.pool_sha256)}</div>
+      </div>
+      <div class="kv-grid">
+        <div class="kv-item"><div class="kv-label">腾讯 CNB 公开平台封存（服务器时间）</div><div class="kv-val" style="font-size:12px;color:#145A3E;">${esc(st.cnb_status || "正在推送 CNB 公开仓库并创建封存 Issue…")}</div></div>
+        <div class="kv-item"><div class="kv-label">国际权威机构 RFC 3161 时间戳公章</div><div class="kv-val" style="font-size:12px;color:#145A3E;">${esc(st.tsa_status || "正在申请 DigiCert & Apple 公章…")}</div></div>
+      </div>
+      <div class="mint-box" style="margin-top:auto;">
+        防篡改原理：CNB 服务器封存时间与权威机构公章时间均严格早于 drand 第 ${esc(c.target_round)} 期出块时间，事后改一字即报错。
+      </div>
+    `;
+  } else if (s === 3) {
+    const b = st.beacon || {};
+    const topIds = (st.top_preview || []).slice(0, 6);
+    card.innerHTML = `
+      <div class="card-kicker"><span>阶段 3 · 双节点公开开奖验签与全量随机排号</span><span>drand #${esc(b.round)}</span></div>
+      <div class="card-title">全球公证号第 ${esc(b.round)} 期已开出并双节点核验通过</div>
+      <div class="kv-grid" style="margin-bottom:8px;">
+        <div class="kv-item"><div class="kv-label">主节点 api.drand.sh</div><div class="kv-val" style="color:#156945;">✅ 200 OK · 签名一致</div></div>
+        <div class="kv-item"><div class="kv-label">备节点 api2.drand.sh</div><div class="kv-val" style="color:#156945;">✅ 200 OK · 完全一致</div></div>
+      </div>
+      <div class="kv-item" style="margin-bottom:10px;">
+        <div class="kv-label">公开随机值 randomness（已验 SHA-256(signature) == randomness）</div>
+        <div class="mono" style="color:#173D2E;font-weight:600;">${esc(b.randomness)}</div>
+      </div>
+      <div style="font-size:12.5px;font-weight:600;color:#27443A;margin-bottom:4px;">确定性等概率全排列前 6 顺位（严格从 #1 开始逐条验件）：</div>
+      <div class="mint-box" style="font-size:12px;line-height:1.65;">
+        ${topIds.map((x, i) => `<div><b>#${i+1}</b> · ID <code>${esc(x.info_id)}</code> · ${esc(x.area_name || "")} · ${esc((x.title || "").slice(0,34))}</div>`).join("")}
+      </div>
+    `;
+  } else if (s === 4) {
+    const cur = st.current_item || {};
+    const g = cur.gates || {};
+    const gatePill = (ok, label) => {
+      if (ok === true) return `<div class="gate-chip pass">✅ ${label}</div>`;
+      if (ok === false) return `<div class="gate-chip fail">❌ ${label}</div>`;
+      return `<div class="gate-chip">⏳ ${label}</div>`;
+    };
+    const vClass = cur.verdict === "入选" ? "ok" : (cur.verdict === "跳过" ? "skip" : "pending");
+    const vText = cur.verdict === "入选"
+      ? `✅ 判定：第 ${cur.selected_no || st.selected_count} 题正式入选`
+      : (cur.verdict === "跳过" ? `⏭ 判定：跳过（${cur.reason || ""}）` : "⏳ 正在下载附件并核对四项纸面硬标准…");
+
+    const previewHtml = cur.preview_url
+      ? `<img src="${esc(cur.preview_url)}?t=${Date.now()}" /><div class="preview-cap">实拍原始 PDF 第 ${cur.preview_page || 1} 页（评分/评审页）</div>`
+      : `<div class="doc-excerpt-box"><b>原文实录摘录（${esc(cur.inspected_file || "解析中…")}）</b><br/><br/>${esc(cur.score_excerpt || "正在提取评分标准与技术要求原文…")}<br/><br/>${esc(cur.points_excerpt || "")}</div><div class="preview-cap">${esc(cur.file_meta || "原附件实时解析")}</div>`;
+
+    card.innerHTML = `
+      <div class="card-kicker">
+        <span>阶段 4 · 严格按抽签顺位逐条验件（当前第 #${cur.rank || 1} 顺位）</span>
+        <span>千里马 ID：${esc(cur.info_id)}</span>
+      </div>
+      <div style="font-size:17px;font-weight:700;color:#132A22;line-height:1.35;margin-bottom:4px;">${esc((cur.title || "").slice(0,56))}</div>
+      <div style="font-size:12px;color:#51665E;margin-bottom:6px;">地区：${esc(cur.area_name || "全国")} ｜ 采购人：${esc((cur.purchasing_unit || "详见正文").slice(0,26))} ｜ 类型：${esc(cur.category || "识别中")}</div>
+      <div class="inspect-split">
+        <div class="inspect-info">
+          <div class="kv-item">
+            <div class="kv-label">主附件与文件 SHA-256 指纹</div>
+            <div style="font-size:12px;font-weight:600;color:#16382B;">${esc((cur.inspected_file || "获取附件列表中…").slice(0,38))}</div>
+            <div class="mono" style="font-size:10.5px;color:#526A61;margin-top:2px;">${esc((cur.file_sha256 || "下载计算中…").slice(0,44))}</div>
+          </div>
+          <div class="gates-row">
+            ${gatePill(g.gate1_tender_body, "1.真招标文件正文")}
+            ${gatePill(g.gate2_tech_requirement, "2.明确编技术标")}
+            ${gatePill(g.gate3_scoring_criteria, "3.带技术评分表")}
+            ${gatePill(g.gate4_readable_unique, "4.可读且不重复")}
+            ${gatePill(g.gate5_budget_floor, "5.预算≥30万(未公开/费率放行)")}
+          </div>
+          <div class="kv-item" style="flex:1;">
+            <div class="kv-label">核验依据与条款定位</div>
+            <div style="font-size:11.5px;color:#213A31;line-height:1.45;">${esc(cur.reason || "正在打开下载原件，定位技术方案与综合评分表条款…")}</div>
+          </div>
+          <div class="verdict-banner ${vClass}">${esc(vText)}</div>
+        </div>
+        <div class="inspect-preview">${previewHtml}</div>
+      </div>
+    `;
+  } else {
+    const sel = st.selected || [];
+    card.innerHTML = `
+      <div class="card-kicker">
+        <span>阶段 5 · 本期 ${targetSel} 题封存完毕与独立复算自检</span>
+        <span style="color:#156945;">${st.recheck_passed ? "✅ recheck.py --online 全项通过" : "⏳ 正在运行独立复算…"}</span>
+      </div>
+      <div class="card-title">${esc(dateSpan)} 技术标盲抽完成（共验 ${st.inspected_count || 0} 条，命中 ${sel.length} 题）</div>
+      <table class="final-table">
+        <thead><tr><th style="width:56px;white-space:nowrap;">题号</th><th style="width:92px;">顺位 / ID</th><th>入选项目名称与地区</th><th style="width:52px;white-space:nowrap;">类型</th></tr></thead>
+        <tbody>
+          ${sel.map((x, i) => `
+            <tr>
+              <td style="white-space:nowrap;"><b>第${i+1}题</b></td>
+              <td class="mono">#${x.rank}<br/>${x.info_id}</td>
+              <td><b>${esc((x.title || "").slice(0,40))}</b><br/><span style="color:#586F66;font-size:11px;">${esc(x.area_name || "")} · ${esc((x.inspected_file || "").slice(0,26))}</span></td>
+              <td>${esc(x.category || "")}</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+      <div class="mint-box" style="margin-top:auto;font-size:12px;">
+        全套复核包已写盘（pool.csv + commitment.json + beacon.json + selection-report.json + 原附件 + recheck.py）。<br/>
+        外部任何人执行 <code>python3 recheck.py --online</code> 均可 10 秒独立核验本次全流程公平性。
+      </div>
+    `;
+  }
+}
+
+function renderLogs(logs) {
+  const box = document.getElementById("term-body");
+  const slice = (logs || []).slice(-26);
+  document.getElementById("log-count").textContent = `${(logs || []).length} 条记录`;
+  box.innerHTML = slice.map(item => {
+    const cls = item.kind === "ok" ? "log-ok" : (item.kind === "req" ? "log-req" : (item.kind === "warn" ? "log-warn" : (item.kind === "hash" ? "log-hash" : "")));
+    return `<div class="log-line"><span class="log-ts">[${esc(item.ts)}]</span> <span class="${cls}">${esc(item.msg)}</span></div>`;
+  }).join("");
+}
+
+async function poll() {
+  try {
+    const res = await fetch("/state.json?t=" + Date.now(), { cache: "no-store" });
+    if (res.ok) {
+      const st = await res.json();
+      renderStage(st);
+      renderLogs(st.logs);
+    }
+  } catch (e) {}
+}
+setInterval(poll, 220);
+poll();
+</script>
+</body>
+</html>

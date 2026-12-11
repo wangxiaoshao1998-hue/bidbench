@@ -1,0 +1,541 @@
+# 正式仓库部署路径: .github/workflows/judge.yml
+# 蓝军加固 + 专用 ChatGPT Pro 订阅号零信任公开评标流水线:
+# 1. 零信任三把锁:
+#    - [Lock 1 · 硬门禁 + 订阅预检 + 起跑锁场次] 强制核验正式场次已具备赛前锁定评分表与 submissions-lock.json
+#      （1:1 参评名单双射、拒绝 LFS 指针文件、核对字节数与 SHA-256），完成专用订阅凭证余量 (>=2h) 与 bwrap 沙盒预检后，
+#      将起跑锚点签入全球 Sigstore Rekor 透明账本（起跑后任何失败或手动取消均自动签发 aborted-run-receipt.json）；
+#    - [Lock 2 · 物理隔离对称盲评] 40+ 个独立 /tmp 一次性只读沙盒会话运行公开明文 orchestrator.py；
+#    - [Lock 3 · 六重硬核验、Sigstore 签章与 GitHub Release 永久归档] 通过 verify_run_bundle.py 与 scrub-check 后，
+#      将全量 JSONL 原始通信流与最终报告签入 Sigstore Rekor，同时永久归档至 GitHub Release 并自动更新排行榜快照。
+# 2. 专用订阅号安全隔离:
+#    - 公网仓库物理禁用 --device-auth 防抢登；凭证仅在 /dev/shm tmpfs (chmod 700) 解密使用，支持刷新后自动轮转更新 Secret，
+#      并在 `if: always()` 中执行 `shred -u` 物理粉碎。
+
+name: "BidBench Step 2: Official Zero-Trust Blind Agent Judging"
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "cases/**/submissions-lock.json"
+  workflow_dispatch:
+    inputs:
+      case_dir:
+        description: "待评场次目录（如 cases/M001_...）"
+        required: true
+        type: string
+      auth_mode:
+        description: "认证通道（secret_only=读取加密订阅凭证 CODEX_AUTH_JSON_B64；api_key=应急读取 OPENAI_API_KEY；公网禁用设备码）"
+        required: false
+        type: choice
+        default: "secret_only"
+        options:
+          - "secret_only"
+          - "api_key"
+      judge_model:
+        description: "官方裁判模型（默认 gpt-6.2-astra）"
+        required: false
+        type: string
+        default: "gpt-6.2-astra"
+      reasoning_effort:
+        description: "推理强度（默认 max）"
+        required: false
+        type: string
+        default: "max"
+      parallel:
+        description: "单阶段并发会话数（默认 3，避免订阅号并发突发限流）"
+        required: false
+        type: string
+        default: "3"
+      republish_release_tag:
+        description: "可选：仅重发已签章完赛的 Release 证据包（网站/推送故障恢复专用，绝不重调 AI）"
+        required: false
+        type: string
+        default: ""
+      amend_issue:
+        description: "可选：赛后客观事实/算术错误更正关联的公开 Issue 编号（无此编号物理禁止覆盖首轮成绩）"
+        required: false
+        type: string
+        default: ""
+      amend_reason:
+        description: "可选：赛后更正核实依据说明"
+        required: false
+        type: string
+        default: ""
+
+concurrency:
+  group: bidbench-official-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+env:
+  PINNED_CODEX_NPM_VERSION: "0.175.0"
+  PINNED_PYPDF_VERSION: "5.1.0"
+  PINNED_PILLOW_VERSION: "11.0.0"
+
+jobs:
+  blind-agent-judge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout exact public commit (without global LFS pull)
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 0
+
+      - name: Pull Git LFS tender & submission files for target case only
+        env:
+          INPUT_CASE_DIR: ${{ inputs.case_dir }}
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          if [ -n "${INPUT_CASE_DIR}" ]; then
+            RAW_TARGET="${INPUT_CASE_DIR}"
+          else
+            RAW_TARGET=""
+            if [ -n "${BEFORE_SHA}" ] && [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              RAW_TARGET="$(git diff --name-only "${BEFORE_SHA}" "${AFTER_SHA}" | grep -E '^cases/[^/]+/submissions-lock\.json$' | tail -n 1 | xargs -r dirname)"
+            fi
+            if [ -z "${RAW_TARGET}" ]; then
+              RAW_TARGET="$(git diff-tree --no-commit-id --name-only -r HEAD | grep -E '^cases/[^/]+/submissions-lock\.json$' | tail -n 1 | xargs -r dirname)"
+            fi
+          fi
+          if [ -z "${RAW_TARGET}" ]; then
+            echo "[FATAL] 未解析到目标场次目录 case_dir！" >&2
+            exit 1
+          fi
+          CLEAN_DIR="$(RAW_TARGET="${RAW_TARGET}" python3 -c 'import os; from pathlib import Path; r=Path.cwd().resolve(); p=(r / os.environ["RAW_TARGET"].strip()).resolve(); assert p.is_relative_to(r) and p != r and p.is_dir(), f"Invalid case_dir: {p}"; print(p.relative_to(r).as_posix())')"
+          echo "CLEAN_CASE_DIR=${CLEAN_DIR}" >> "${GITHUB_ENV}"
+          echo "RESOLVED_AUTH_MODE=${{ inputs.auth_mode || 'secret_only' }}" >> "${GITHUB_ENV}"
+          echo "RESOLVED_JUDGE_MODEL=${{ inputs.judge_model || 'gpt-6.2-astra' }}" >> "${GITHUB_ENV}"
+          echo "RESOLVED_EFFORT=${{ inputs.reasoning_effort || 'max' }}" >> "${GITHUB_ENV}"
+          echo "RESOLVED_PARALLEL=${{ inputs.parallel || '3' }}" >> "${GITHUB_ENV}"
+          git lfs install --local --skip-smudge
+          git lfs pull --include="${CLEAN_DIR}/input/**,${CLEAN_DIR}/input/*,${CLEAN_DIR}/submissions/**,${CLEAN_DIR}/submissions/*" --exclude="**/videos/**"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deterministic PDF layout tools, bubblewrap, CJK fonts & pinned OpenAI Codex CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libreoffice fonts-noto-cjk fonts-wqy-zenhei fonts-wqy-microhei poppler-utils bubblewrap git-lfs
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 2>/dev/null || true
+          npm install -g "@openai/codex@${PINNED_CODEX_NPM_VERSION}"
+          python3 -m pip install "pypdf==${PINNED_PYPDF_VERSION}" "pillow==${PINNED_PILLOW_VERSION}"
+
+      - name: "[Fast Republish · 不重调 AI] 若传入已签章 Release 标签，直接验签下载原证据包重发上榜"
+        if: ${{ inputs.republish_release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPUBLISH_TAG: ${{ inputs.republish_release_tag }}
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR }}
+        run: |
+          python3 -u scoring/agent_judge/lock_submissions.py \
+            --case-dir "${INPUT_CASE_DIR}" \
+            --verify-only
+          mkdir -p republish_dl judging_output
+          gh release download "${REPUBLISH_TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --pattern "judging-evidence-bundle.tar.gz" \
+            --dir republish_dl
+          if [ "${{ github.event.repository.private }}" != "true" ]; then
+            gh attestation verify republish_dl/judging-evidence-bundle.tar.gz \
+              --repo "${GITHUB_REPOSITORY}" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/judge.yml" \
+              --deny-self-hosted-runners
+          fi
+          tar -xzf republish_dl/judging-evidence-bundle.tar.gz -C judging_output
+          python3 -u scoring/agent_judge/verify_run_bundle.py \
+            --out-dir "judging_output" \
+            --case-dir "${INPUT_CASE_DIR}" \
+            --min-quote-hit-rate 90.0
+          python3 -u scoring/agent_judge/codex_sub_helper.py scrub-check --dir "judging_output"
+          echo "JUDGING_VERIFIED=true" >> "${GITHUB_ENV}"
+          echo "SKIP_AI_JUDGING=true" >> "${GITHUB_ENV}"
+
+      - name: "[Lock 1A · 原件与云端赛前锁表硬门禁] 强制校验 1:1 交卷锁证并回溯核对云端 Pre-Lock Release / Rekor"
+        if: ${{ env.SKIP_AI_JUDGING != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_IS_PRIVATE: ${{ github.event.repository.private }}
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR }}
+          INPUT_AUTH_MODE: ${{ env.RESOLVED_AUTH_MODE }}
+          INPUT_JUDGE_MODEL: ${{ env.RESOLVED_JUDGE_MODEL }}
+          INPUT_REASONING_EFFORT: ${{ env.RESOLVED_EFFORT }}
+          INPUT_AMEND_ISSUE: ${{ inputs.amend_issue }}
+        run: |
+          python3 -u scoring/agent_judge/lock_submissions.py \
+            --case-dir "${INPUT_CASE_DIR}" \
+            --verify-only
+
+          python3 - <<'PY'
+          import hashlib, json, os, shutil, subprocess, sys, tarfile, tempfile
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path.cwd().resolve()))
+          from scoring.doc_parser import compute_tender_bundle_sha256
+
+          case_dir = Path(os.environ["INPUT_CASE_DIR"]).resolve()
+          repo_root = Path.cwd().resolve()
+          if not case_dir.is_relative_to(repo_root) or not case_dir.exists():
+              raise ValueError(f"非法的 case_dir 路径: {case_dir}")
+
+          existing_sum_p = case_dir / "judge_v2_official" / "final_summary.json"
+          amend_issue_raw = (os.environ.get("INPUT_AMEND_ISSUE") or "").strip()
+          if existing_sum_p.is_file():
+              ex_s = json.loads(existing_sum_p.read_text(encoding="utf-8"))
+              if ex_s.get("schema") == "bidbench.agent_judge.v2.hardened" and not amend_issue_raw:
+                  raise RuntimeError(
+                      f"[首轮有效成绩已锁定] {case_dir.name} 已存在正式完赛成绩，禁止无公开异议单号重复调起 AI 评标！"
+                      "若仅需重发已有签名包，请使用 republish_release_tag。"
+                  )
+
+          cfg = json.loads((case_dir / "case-config.json").read_text(encoding="utf-8"))
+          case_id = str(cfg.get("case_id") or case_dir.name)
+          season_track = str(cfg.get("season_track") or "official_season_v1")
+          combined_tender_sha, _ = compute_tender_bundle_sha256(case_dir / "input")
+
+          # 正式赛季硬门禁（决策 1A）：仓库必须为 Public，且密码学锚定 locked_rubric_v2.json 至 lock-rubric.yml 签发的云端 Release + Sigstore Rekor 硬件签名与源码 Commit 指纹
+          prelock_rel_tag = None
+          prelock_bundle_sha = None
+          if season_track != "pilot_calibration_v0":
+              if os.environ.get("REPO_IS_PRIVATE", "").lower() == "true":
+                  raise RuntimeError(
+                      "[违规阻断 · 决策 1A] 正式赛季场次 (official_season_v1) 严禁在 Private 私有仓库下执行公开盲评！"
+                      "请先将仓库切换为 Public，确保全程签入全球不可删 Sigstore Rekor 透明账本。"
+                  )
+              commit_p = case_dir / "rubric_prelock_commitment.json"
+              rub_p = case_dir / "locked_rubric_v2.json"
+              pc = json.loads(commit_p.read_text(encoding="utf-8"))
+              prelock_rel_tag = str(pc.get("prelock_release_tag") or "").strip()
+              prelock_commit_sha = str(pc.get("prelock_commit_sha") or "").strip()
+              if not prelock_rel_tag or len(prelock_commit_sha) != 40:
+                  raise RuntimeError(
+                      "正式赛季场次 rubric_prelock_commitment.json 缺少云端锁表 Release 指针 (prelock_release_tag) 或锁表源码指纹 (prelock_commit_sha)，禁止脱离云端锁表运行！"
+                  )
+              with tempfile.TemporaryDirectory(prefix="bb_prelock_chk_") as tmp_p:
+                  tmp_dir = Path(tmp_p)
+                  subprocess.run(
+                      [
+                          "gh", "release", "download", prelock_rel_tag,
+                          "--repo", os.environ["GITHUB_REPOSITORY"],
+                          "--pattern", "rubric-prelock-bundle.tar.gz",
+                          "--dir", str(tmp_dir),
+                      ],
+                      check=True,
+                  )
+                  bundle_tgz = tmp_dir / "rubric-prelock-bundle.tar.gz"
+                  prelock_bundle_sha = hashlib.sha256(bundle_tgz.read_bytes()).hexdigest()
+                  subprocess.run(
+                      [
+                          "gh", "attestation", "verify", str(bundle_tgz),
+                          "--repo", os.environ["GITHUB_REPOSITORY"],
+                          "--signer-workflow", f"{os.environ['GITHUB_REPOSITORY']}/.github/workflows/lock-rubric.yml",
+                          "--deny-self-hosted-runners",
+                          "--source-digest", prelock_commit_sha,
+                      ],
+                      check=True,
+                  )
+                  with tarfile.open(bundle_tgz, "r:gz") as tf:
+                      members_by_norm = {m.name.lstrip("./"): m for m in tf.getmembers() if m.isfile()}
+                      rub_m = members_by_norm.get("stage1_locked_rubric.json")
+                      anc_m = members_by_norm.get("prelock-start-anchor.json")
+                      if rub_m is None or anc_m is None:
+                          raise RuntimeError(f"云端锁表证据包 {prelock_rel_tag} 缺少必需文件 (members={sorted(members_by_norm.keys())})！")
+                      rub_f = tf.extractfile(rub_m)
+                      anc_f = tf.extractfile(anc_m)
+                      assert rub_f is not None and anc_f is not None
+                      rel_rub_sha = hashlib.sha256(rub_f.read()).hexdigest()
+                      rel_anc = json.loads(anc_f.read().decode("utf-8"))
+                  local_rub_sha = hashlib.sha256(rub_p.read_bytes()).hexdigest()
+                  if rel_rub_sha != local_rub_sha:
+                      raise RuntimeError(
+                          f"[评分表掉包拦截] 工作区 locked_rubric_v2.json ({local_rub_sha}) != 云端锁表 Release {prelock_rel_tag} ({rel_rub_sha})！"
+                      )
+                  if rel_anc.get("zero_submissions_present_at_lock_time") is not True:
+                      raise RuntimeError(f"云端锁表锚点 {prelock_rel_tag} 未满足锁表时刻零成稿条件！")
+                  if str(rel_anc.get("github_commit_sha") or "") != prelock_commit_sha:
+                      raise RuntimeError(
+                          f"云端锁表锚点 Commit ({rel_anc.get('github_commit_sha')}) != commitment 记录 ({prelock_commit_sha})！"
+                      )
+                  if str(rel_anc.get("case_id") or "") != case_id:
+                      raise RuntimeError(f"云端锁表 Release case_id ({rel_anc.get('case_id')}) != 本场 ({case_id})！")
+                  if rel_anc.get("tender_bundle_sha256") and rel_anc["tender_bundle_sha256"] != combined_tender_sha:
+                      raise RuntimeError(
+                          f"本场招标包哈希 ({combined_tender_sha}) != 云端锁表时刻招标包哈希 ({rel_anc['tender_bundle_sha256']})！"
+                      )
+                  print(f"[PRELOCK ANCHOR VERIFIED] locked_rubric_v2.json 与云端 Release {prelock_rel_tag} 及 Rekor 源码指纹 100% 吻合。")
+
+          files_sha = {}
+          for p in sorted(case_dir.rglob("*")):
+              if p.is_file() and (
+                  "input/" in p.as_posix()
+                  or "submissions/" in p.as_posix()
+                  or p.name in {"case-config.json", "locked_rubric_v2.json", "rubric_prelock_commitment.json", "submissions-lock.json"}
+              ):
+                  files_sha[p.relative_to(case_dir).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
+
+          codex_path = shutil.which("codex") or ""
+          codex_ver = subprocess.check_output(["codex", "--version"], text=True).strip() if codex_path else "unknown"
+
+          anchor = {
+              "event": "bidbench_official_judging_started",
+              "started_at_utc": datetime.now(timezone.utc).isoformat(),
+              "github_repository": os.environ["GITHUB_REPOSITORY"],
+              "github_commit_sha": os.environ["GITHUB_SHA"],
+              "github_run_id": os.environ["GITHUB_RUN_ID"],
+              "github_run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "case_id": case_id,
+              "case_dir": os.environ["INPUT_CASE_DIR"],
+              "prelock_release_tag": prelock_rel_tag,
+              "prelock_bundle_sha256": prelock_bundle_sha,
+              "tender_bundle_sha256": combined_tender_sha,
+              "auth_mode_requested": os.environ["INPUT_AUTH_MODE"],
+              "judge_model": os.environ["INPUT_JUDGE_MODEL"],
+              "reasoning_effort": os.environ["INPUT_REASONING_EFFORT"],
+              "codex_version": codex_ver,
+              "skill_sha256": hashlib.sha256(Path("scoring/agent_judge/SKILL.md").read_bytes()).hexdigest(),
+              "orchestrator_sha256": hashlib.sha256(Path("scoring/agent_judge/orchestrator.py").read_bytes()).hexdigest(),
+              "doc_prep_sha256": hashlib.sha256(Path("scoring/agent_judge/doc_prep.py").read_bytes()).hexdigest(),
+              "verify_script_sha256": hashlib.sha256(Path("scoring/agent_judge/verify_run_bundle.py").read_bytes()).hexdigest(),
+              "locked_inputs_sha256": files_sha,
+          }
+          Path("start-anchor.json").write_text(json.dumps(anchor, ensure_ascii=False, indent=2), encoding="utf-8")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as ef:
+              ef.write(f"CASE_ID={case_id}\n")
+          PY
+
+      - name: "[Subscription Auth] 在签入 Rekor 前校验内存隔离盘专用订阅凭证余量与只读沙盒连通性"
+        if: ${{ env.SKIP_AI_JUDGING != 'true' }}
+        env:
+          INPUT_AUTH_MODE: ${{ env.RESOLVED_AUTH_MODE }}
+          INPUT_JUDGE_MODEL: ${{ env.RESOLVED_JUDGE_MODEL }}
+          CODEX_AUTH_JSON_B64: ${{ secrets.CODEX_AUTH_JSON_B64 }}
+          CODEX_ACCESS_TOKEN: ${{ secrets.CODEX_ACCESS_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          RAM_CODEX_HOME="$(mktemp -d /dev/shm/bb_codex_home_XXXXXX)"
+          chmod 700 "${RAM_CODEX_HOME}"
+          echo "CODEX_HOME=${RAM_CODEX_HOME}" >> "${GITHUB_ENV}"
+          python3 -u scoring/agent_judge/codex_sub_helper.py ci-auth \
+            --mode "${INPUT_AUTH_MODE}" \
+            --codex-home "${RAM_CODEX_HOME}" \
+            --model "${INPUT_JUDGE_MODEL}"
+          echo "START_ANCHOR_SEALED=true" >> "${GITHUB_ENV}"
+
+      - name: "[Lock 1B · 写入外部不可删账本] 将起跑锚点签入全球 Sigstore Rekor 账本"
+        if: ${{ env.SKIP_AI_JUDGING != 'true' && !github.event.repository.private }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "start-anchor.json"
+
+      - name: "[Lock 2 · 物理隔离盲评] 运行公开明文对称多阶段评标调度器"
+        if: ${{ env.SKIP_AI_JUDGING != 'true' }}
+        env:
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR }}
+          INPUT_JUDGE_MODEL: ${{ env.RESOLVED_JUDGE_MODEL }}
+          INPUT_REASONING_EFFORT: ${{ env.RESOLVED_EFFORT }}
+          INPUT_PARALLEL: ${{ env.RESOLVED_PARALLEL }}
+        run: |
+          python3 -u scoring/agent_judge/orchestrator.py \
+            --case-dir "${INPUT_CASE_DIR}" \
+            --out-dir "judging_output" \
+            --model "${INPUT_JUDGE_MODEL}" \
+            --effort "${INPUT_REASONING_EFFORT}" \
+            --parallel "${INPUT_PARALLEL}" \
+            --no-resume
+
+      - name: 零信任离线硬门禁自检 + 凭证零泄漏扫描
+        if: ${{ env.SKIP_AI_JUDGING != 'true' }}
+        env:
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR }}
+        run: |
+          cp start-anchor.json judging_output/start-anchor.json
+          python3 -u scoring/agent_judge/verify_run_bundle.py \
+            --out-dir "judging_output" \
+            --case-dir "${INPUT_CASE_DIR}" \
+            --min-quote-hit-rate 90.0
+          python3 -u scoring/agent_judge/codex_sub_helper.py scrub-check --dir "judging_output"
+
+      - name: "[Lock 3 · 锁全轮对话与成绩单] 打包脱敏文本、全量 JSONL 原始通信流与最终报告"
+        if: ${{ env.SKIP_AI_JUDGING != 'true' }}
+        run: |
+          shopt -s nullglob
+          mkdir -p bundle_prep
+          if [ -d "judging_output/prepared_materials/submissions" ]; then
+            mkdir -p bundle_prep/prepared_materials/submissions
+            for d in judging_output/prepared_materials/submissions/*; do
+              [ -d "$d" ] || continue
+              aid="$(basename "$d")"
+              mkdir -p "bundle_prep/prepared_materials/submissions/${aid}"
+              for fn in submission_pages.md submission_structured.md toc_diagnostics.json media_index.json; do
+                [ -f "$d/${fn}" ] && cp "$d/${fn}" "bundle_prep/prepared_materials/submissions/${aid}/"
+              done
+            done
+          fi
+          if [ -d "judging_output/prepared_materials/tender" ]; then
+            mkdir -p bundle_prep/prepared_materials/tender
+            for fn in tender_full.md tender_pages.md tender_manifest.json; do
+              [ -f "judging_output/prepared_materials/tender/${fn}" ] && cp "judging_output/prepared_materials/tender/${fn}" bundle_prep/prepared_materials/tender/
+            done
+          fi
+          for item in start-anchor.json final_summary.json final_anonymous_report.md final_unblinded_calibration_report.md private_blind_key.json contestant_scorecards stage_outputs logs; do
+            if [ -e "judging_output/${item}" ]; then
+              cp -R "judging_output/${item}" bundle_prep/
+            fi
+          done
+          python3 -u scoring/agent_judge/codex_sub_helper.py scrub-check --dir "bundle_prep"
+          tar -czf judging-evidence-bundle.tar.gz -C bundle_prep .
+
+      - name: Attest complete judging transcript & report bundle to Sigstore Rekor
+        if: ${{ env.SKIP_AI_JUDGING != 'true' && !github.event.repository.private }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "judging-evidence-bundle.tar.gz"
+
+      - name: Upload public verifiable evidence bundle artifact
+        if: ${{ env.SKIP_AI_JUDGING != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: judging-evidence-${{ github.run_id }}
+          path: judging-evidence-bundle.tar.gz
+          retention-days: 90
+
+      - name: Archive verifiable evidence bundle permanently to GitHub Release
+        if: ${{ env.SKIP_AI_JUDGING != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR }}
+        run: |
+          echo "JUDGING_VERIFIED=true" >> "${GITHUB_ENV}"
+          SAFE_CID="$(echo "${CASE_ID:-case}" | tr -cd 'A-Za-z0-9._-')"
+          REL_TAG="match-${SAFE_CID}-run-${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}"
+          ASSETS=(judging-evidence-bundle.tar.gz start-anchor.json)
+          if [ -f "judging_output/final_anonymous_report.md" ]; then
+            ASSETS+=(judging_output/final_anonymous_report.md)
+          fi
+          if [ -f "judging_output/final_unblinded_calibration_report.md" ]; then
+            ASSETS+=(judging_output/final_unblinded_calibration_report.md)
+          fi
+          if ! gh release view "${REL_TAG}" >/dev/null 2>&1; then
+            gh release create "${REL_TAG}" \
+              "${ASSETS[@]}" \
+              --title "BidBench Official Match Evidence · ${SAFE_CID} (Run ${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT})" \
+              --notes "Permanent zero-trust judging evidence bundle for \`${INPUT_CASE_DIR}\` (commit \`${GITHUB_SHA}\`). Verify offline via \`python3 scoring/agent_judge/verify_run_bundle.py\`."
+          else
+            gh release upload "${REL_TAG}" "${ASSETS[@]}" --clobber
+          fi
+
+      - name: "[Publish · 首轮成绩自动入榜锁] 持久化归档本场报告与评分卡并强制同步全局排行榜快照"
+        env:
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR }}
+          INPUT_AMEND_ISSUE: ${{ inputs.amend_issue }}
+          INPUT_AMEND_REASON: ${{ inputs.amend_reason }}
+        run: |
+          STAGE_OUT="$(dirname "${PWD}")/bb_judging_verified_out"
+          rm -rf "${STAGE_OUT}"
+          mv judging_output "${STAGE_OUT}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          BRANCH_NAME="${GITHUB_REF_NAME:-main}"
+          CLEAN_DIR="${INPUT_CASE_DIR%/}"
+          AMEND_ARGS=()
+          if [ -n "${INPUT_AMEND_ISSUE}" ]; then
+            AMEND_ARGS+=(--amend-issue "${INPUT_AMEND_ISSUE}" --amend-reason "${INPUT_AMEND_REASON}")
+          fi
+          PUSHED=0
+          for attempt in 1 2 3 4 5; do
+            git fetch origin "${BRANCH_NAME}"
+            git reset --hard "origin/${BRANCH_NAME}"
+            python3 -u scoring/agent_judge/publish_verified_run.py \
+              --case-dir "${CLEAN_DIR}" \
+              --out-dir "${STAGE_OUT}" \
+              "${AMEND_ARGS[@]}"
+            for p_add in \
+              "${CLEAN_DIR}/judge_v2_official" \
+              "${CLEAN_DIR}/judge_v2_original_first_run" \
+              "${CLEAN_DIR}/judge_v2_halted" \
+              "${CLEAN_DIR}/amendment_history.json" \
+              "${CLEAN_DIR}/judge_runs" \
+              "scoring/leaderboard_snapshot.json"; do
+              if [ -e "${p_add}" ]; then
+                git add "${p_add}"
+              fi
+            done
+            if git diff --cached --quiet; then
+              PUSHED=1
+              break
+            fi
+            git commit -m "feat(judging): publish verified official result for ${CLEAN_DIR} [run ${GITHUB_RUN_ID}]"
+            if git push origin "HEAD:${BRANCH_NAME}"; then
+              PUSHED=1
+              break
+            fi
+            sleep $((attempt * 3))
+          done
+          if [ "${PUSHED}" -ne 1 ]; then
+            echo "[FATAL] git push 重试 5 次仍失败！" >&2
+            exit 1
+          fi
+
+      - name: "[Abort Receipt · 防隐瞒挑场次] 若起跑签章后中途异常或人工取消，生成不可抵赖的中止记录"
+        if: (failure() || cancelled()) && env.START_ANCHOR_SEALED == 'true' && env.JUDGING_VERIFIED != 'true'
+        env:
+          INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR || inputs.case_dir }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          anchor_p = Path("start-anchor.json")
+          receipt = {
+              "event": "bidbench_official_judging_aborted",
+              "aborted_at_utc": datetime.now(timezone.utc).isoformat(),
+              "github_repository": os.environ["GITHUB_REPOSITORY"],
+              "github_run_id": os.environ["GITHUB_RUN_ID"],
+              "case_dir": os.environ["INPUT_CASE_DIR"],
+              "start_anchor_sha256": hashlib.sha256(anchor_p.read_bytes()).hexdigest() if anchor_p.exists() else None,
+              "status": "aborted_or_cancelled_mid_run",
+          }
+          Path("aborted-run-receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
+          PY
+
+      - name: Attest aborted run receipt to Sigstore Rekor
+        if: (failure() || cancelled()) && !github.event.repository.private && hashFiles('aborted-run-receipt.json') != ''
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "aborted-run-receipt.json"
+
+      - name: Upload aborted run receipt
+        if: (failure() || cancelled()) && hashFiles('aborted-run-receipt.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: judging-aborted-receipt-${{ github.run_id }}
+          path: aborted-run-receipt.json
+          retention-days: 90
+
+      - name: "[Cleanup] 自动回写续期订阅令牌并物理粉碎内存隔离盘"
+        if: always()
+        env:
+          GH_SECRET_ROTATION_PAT: ${{ secrets.GH_SECRET_ROTATION_PAT }}
+        run: |
+          if [ -n "${CODEX_HOME:-}" ] && [ -d "${CODEX_HOME}" ]; then
+            python3 -u scoring/agent_judge/codex_sub_helper.py maybe-rotate-secret \
+              --codex-home "${CODEX_HOME}" \
+              --repo "${GITHUB_REPOSITORY}" || true
+            find "${CODEX_HOME}" -type f -exec shred -u {} + 2>/dev/null || true
+            rm -rf "${CODEX_HOME}"
+          fi

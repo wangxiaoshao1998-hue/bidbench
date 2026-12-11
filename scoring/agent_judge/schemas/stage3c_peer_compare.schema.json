@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["item_evaluations"],
+  "properties": {
+    "item_evaluations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["anon_id", "item_id", "tier_applied", "score", "reasoning"],
+        "properties": {
+          "anon_id": { "type": "string" },
+          "item_id": { "type": "string" },
+          "tier_applied": { "type": "string" },
+          "score": { "type": "number" },
+          "reasoning": { "type": "string" }
+        }
+      }
+    }
+  }
+}

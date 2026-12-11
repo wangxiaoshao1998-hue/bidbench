@@ -1,0 +1,175 @@
+{
+  "schema": "bidbench.leaderboard.v3",
+  "include_pilot": false,
+  "total_cases_included": 0,
+  "excluded_pilot_case_ids": [],
+  "pending_case_ids": [],
+  "balance_continuity_verified": true,
+  "balance_recharge_events": [],
+  "ui_unlock_state": {
+    "official_match_count": 0,
+    "default_window": "all_time",
+    "show_time_tabs": false,
+    "unlocked_tabs": [
+      "all_time"
+    ]
+  },
+  "standings": [],
+  "rolling_windows": {
+    "rolling_30d": {
+      "match_count": 0,
+      "tie_margin": 1.5,
+      "rankable": false,
+      "has_undetermined_ranks": false,
+      "notice": "暂无已完赛正式场次",
+      "standings": [],
+      "by_primary_hub": {
+        "施工方案": {
+          "match_count": 0,
+          "tie_margin": 1.5,
+          "rankable": false,
+          "has_undetermined_ranks": false,
+          "notice": "暂无已完赛正式场次",
+          "standings": []
+        },
+        "服务方案": {
+          "match_count": 0,
+          "tie_margin": 1.5,
+          "rankable": false,
+          "has_undetermined_ranks": false,
+          "notice": "暂无已完赛正式场次",
+          "standings": []
+        },
+        "技术方案": {
+          "match_count": 0,
+          "tie_margin": 1.5,
+          "rankable": false,
+          "has_undetermined_ranks": false,
+          "notice": "暂无已完赛正式场次",
+          "standings": []
+        }
+      }
+    },
+    "rolling_90d": {
+      "match_count": 0,
+      "tie_margin": 1.5,
+      "rankable": false,
+      "has_undetermined_ranks": false,
+      "notice": "暂无已完赛正式场次",
+      "standings": [],
+      "by_primary_hub": {
+        "施工方案": {
+          "match_count": 0,
+          "tie_margin": 1.5,
+          "rankable": false,
+          "has_undetermined_ranks": false,
+          "notice": "暂无已完赛正式场次",
+          "standings": []
+        },
+        "服务方案": {
+          "match_count": 0,
+          "tie_margin": 1.5,
+          "rankable": false,
+          "has_undetermined_ranks": false,
+          "notice": "暂无已完赛正式场次",
+          "standings": []
+        },
+        "技术方案": {
+          "match_count": 0,
+          "tie_margin": 1.5,
+          "rankable": false,
+          "has_undetermined_ranks": false,
+          "notice": "暂无已完赛正式场次",
+          "standings": []
+        }
+      }
+    },
+    "rolling_365d": {
+      "match_count": 0,
+      "tie_margin": 1.5,
+      "rankable": false,
+      "has_undetermined_ranks": false,
+      "notice": "暂无已完赛正式场次",
+      "standings": [],
+      "by_primary_hub": {
+        "施工方案": {
+          "match_count": 0,
+          "tie_margin": 1.5,
+          "rankable": false,
+          "has_undetermined_ranks": false,
+          "notice": "暂无已完赛正式场次",
+          "standings": []
+        },
+        "服务方案": {
+          "match_count": 0,
+          "tie_margin": 1.5,
+          "rankable": false,
+          "has_undetermined_ranks": false,
+          "notice": "暂无已完赛正式场次",
+          "standings": []
+        },
+        "技术方案": {
+          "match_count": 0,
+          "tie_margin": 1.5,
+          "rankable": false,
+          "has_undetermined_ranks": false,
+          "notice": "暂无已完赛正式场次",
+          "standings": []
+        }
+      }
+    },
+    "all_time": {
+      "match_count": 0,
+      "tie_margin": 1.5,
+      "rankable": false,
+      "has_undetermined_ranks": false,
+      "notice": "暂无已完赛正式场次",
+      "standings": [],
+      "by_primary_hub": {
+        "施工方案": {
+          "match_count": 0,
+          "tie_margin": 1.5,
+          "rankable": false,
+          "has_undetermined_ranks": false,
+          "notice": "暂无已完赛正式场次",
+          "standings": []
+        },
+        "服务方案": {
+          "match_count": 0,
+          "tie_margin": 1.5,
+          "rankable": false,
+          "has_undetermined_ranks": false,
+          "notice": "暂无已完赛正式场次",
+          "standings": []
+        },
+        "技术方案": {
+          "match_count": 0,
+          "tie_margin": 1.5,
+          "rankable": false,
+          "has_undetermined_ranks": false,
+          "notice": "暂无已完赛正式场次",
+          "standings": []
+        }
+      }
+    }
+  },
+  "fixed_periods": {
+    "weekly": {
+      "min_matches_required": 3,
+      "periods": {}
+    },
+    "monthly": {
+      "min_matches_required": 12,
+      "periods": {}
+    },
+    "quarterly": {
+      "min_matches_required": 40,
+      "periods": {}
+    },
+    "yearly": {
+      "min_matches_required": 160,
+      "periods": {}
+    }
+  },
+  "matches_summary": []
+}
