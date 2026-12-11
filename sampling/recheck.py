@@ -191,8 +191,31 @@ def verify_cnb_issue(base: Path, commitment: dict, round_ts: int, online: bool) 
 
     remote: dict | None = None
     if platform.lower() == "github":
-        # GitHub 公开仓库 REST API 无需任何令牌即可由任意第三方直接联网核验服务器 created_at 与承诺正文
-        remote = fetch_json(f"https://api.github.com/repos/{cnb['repo']}/issues/{cnb['issue_number']}")
+        # GitHub 公开仓库 REST API 无需任何令牌即可由任意第三方直接联网核验服务器 created_at 与承诺正文；
+        # 若出口共享 IP 触发 GitHub 匿名 60次/小时限流 (HTTP 403/429)，自动回退读取环境变量令牌或本机 gh CLI 认证通道。
+        gh_url = f"https://api.github.com/repos/{cnb['repo']}/issues/{cnb['issue_number']}"
+        gh_tok = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+        gh_headers = {"Authorization": f"Bearer {gh_tok}"} if gh_tok else None
+        try:
+            remote = fetch_json(gh_url, headers=gh_headers)
+        except Exception as exc_gh:
+            err_s = str(exc_gh)
+            if "403" in err_s or "429" in err_s:
+                for gh_cand in ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "gh"):
+                    try:
+                        gh_p = subprocess.run(
+                            [gh_cand, "api", f"repos/{cnb['repo']}/issues/{cnb['issue_number']}"],
+                            capture_output=True,
+                            text=True,
+                            timeout=15,
+                        )
+                        if gh_p.returncode == 0 and gh_p.stdout.strip():
+                            remote = json.loads(gh_p.stdout)
+                            break
+                    except Exception:
+                        continue
+            if remote is None:
+                raise
     else:
         cnb_token = os.environ.get("CNB_TOKEN", "").strip()
         if cnb_token:
