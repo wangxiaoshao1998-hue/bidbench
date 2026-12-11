@@ -265,8 +265,32 @@ jobs:
             --model "${INPUT_JUDGE_MODEL}"
           echo "PRELOCK_ANCHOR_SEALED=true" >> "${GITHUB_ENV}"
 
-      - name: Attest pre-lock start anchor to Sigstore Rekor
+      - name: Attest pre-lock start anchor to Sigstore Rekor (attempt 1)
+        id: attest_prelock_start_1
         if: ${{ !github.event.repository.private }}
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "prelock-start-anchor.json"
+
+      - name: Backoff before Sigstore Rekor start-anchor retry 2
+        if: ${{ !github.event.repository.private && steps.attest_prelock_start_1.outcome != 'success' }}
+        run: sleep 6
+
+      - name: Attest pre-lock start anchor to Sigstore Rekor (attempt 2)
+        id: attest_prelock_start_2
+        if: ${{ !github.event.repository.private && steps.attest_prelock_start_1.outcome != 'success' }}
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "prelock-start-anchor.json"
+
+      - name: Backoff before Sigstore Rekor start-anchor final retry 3
+        if: ${{ !github.event.repository.private && steps.attest_prelock_start_1.outcome != 'success' && steps.attest_prelock_start_2.outcome != 'success' }}
+        run: sleep 15
+
+      - name: Attest pre-lock start anchor to Sigstore Rekor (final hard-gate attempt 3)
+        if: ${{ !github.event.repository.private && steps.attest_prelock_start_1.outcome != 'success' && steps.attest_prelock_start_2.outcome != 'success' }}
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: "prelock-start-anchor.json"
@@ -324,8 +348,32 @@ jobs:
           python3 -u scoring/agent_judge/codex_sub_helper.py scrub-check --dir "rubric_bundle"
           tar -czf rubric-prelock-bundle.tar.gz -C rubric_bundle .
 
-      - name: Attest locked rubric bundle to Sigstore Rekor
+      - name: Attest locked rubric bundle to Sigstore Rekor (attempt 1)
+        id: attest_prelock_bundle_1
         if: ${{ !github.event.repository.private }}
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "rubric-prelock-bundle.tar.gz"
+
+      - name: Backoff before Sigstore Rekor rubric-bundle retry 2
+        if: ${{ !github.event.repository.private && steps.attest_prelock_bundle_1.outcome != 'success' }}
+        run: sleep 6
+
+      - name: Attest locked rubric bundle to Sigstore Rekor (attempt 2)
+        id: attest_prelock_bundle_2
+        if: ${{ !github.event.repository.private && steps.attest_prelock_bundle_1.outcome != 'success' }}
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "rubric-prelock-bundle.tar.gz"
+
+      - name: Backoff before Sigstore Rekor rubric-bundle final retry 3
+        if: ${{ !github.event.repository.private && steps.attest_prelock_bundle_1.outcome != 'success' && steps.attest_prelock_bundle_2.outcome != 'success' }}
+        run: sleep 15
+
+      - name: Attest locked rubric bundle to Sigstore Rekor (final hard-gate attempt 3)
+        if: ${{ !github.event.repository.private && steps.attest_prelock_bundle_1.outcome != 'success' && steps.attest_prelock_bundle_2.outcome != 'success' }}
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: "rubric-prelock-bundle.tar.gz"
@@ -434,8 +482,20 @@ jobs:
           Path("prelock-uncompleted-receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
           PY
 
-      - name: Attest Gate-6 skip / pre-lock abort receipt to Sigstore Rekor
+      - name: Attest Gate-6 skip / pre-lock abort receipt to Sigstore Rekor (attempt 1)
+        id: attest_prelock_abort_1
         if: (failure() || cancelled()) && !github.event.repository.private && hashFiles('prelock-uncompleted-receipt.json') != ''
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "prelock-uncompleted-receipt.json"
+
+      - name: Backoff before Sigstore Rekor abort-receipt retry 2
+        if: (failure() || cancelled()) && !github.event.repository.private && hashFiles('prelock-uncompleted-receipt.json') != '' && steps.attest_prelock_abort_1.outcome != 'success'
+        run: sleep 6
+
+      - name: Attest Gate-6 skip / pre-lock abort receipt to Sigstore Rekor (attempt 2)
+        if: (failure() || cancelled()) && !github.event.repository.private && hashFiles('prelock-uncompleted-receipt.json') != '' && steps.attest_prelock_abort_1.outcome != 'success'
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: "prelock-uncompleted-receipt.json"
