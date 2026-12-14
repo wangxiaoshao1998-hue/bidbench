@@ -1064,13 +1064,16 @@ def test_preflight_balance_redundancy_gate() -> None:
 def test_v21_six_refinements_regression() -> None:
     import hashlib
 
-    # 1. SKILL.md 与 docs/judging-skill-v2.md 字节一致、极简行数 <= 100 且零品牌名出现
+    # 1. SKILL.md 与 docs/judging-skill-v2.md 字节一致、极简行数 <= 50 且零品牌名出现，且 orchestrator.py 不再暗藏重复免责规则
     skill_a = (REPO_ROOT / "scoring" / "agent_judge" / "SKILL.md").read_text(encoding="utf-8")
     skill_b = (REPO_ROOT / "docs" / "judging-skill-v2.md").read_text(encoding="utf-8")
+    orch_src = (REPO_ROOT / "scoring" / "agent_judge" / "orchestrator.py").read_text(encoding="utf-8")
     assert skill_a == skill_b, "SKILL.md 与 docs/judging-skill-v2.md 内容未同步！"
-    assert len(skill_a.splitlines()) <= 100, f"SKILL.md 过度膨胀 ({len(skill_a.splitlines())} 行)！"
+    assert len(skill_a.splitlines()) <= 50, f"SKILL.md 过度膨胀 ({len(skill_a.splitlines())} 行 > 50)！"
     for brand in ("喜鹊", "xique", "千里马", "qianlima", "链企", "lianqi", "钛投标", "taitoubiao", "小晓", "xiaoxiao", "智标领航", "zblh", "星穹企元"):
         assert brand not in skill_a.lower(), f"SKILL.md 严禁出现任何品牌或主办方词: {brand}"
+    for hidden_phrase in ("认定任何漏答或低档前", "载体口径双标", "共同核查清单必须同时合并两部分来源"):
+        assert hidden_phrase not in orch_src, f"orchestrator.py 仍残留未剥离的业务/免责提示词: {hidden_phrase}"
 
     # 2. 无不动点倒序双置换：n=5 时反转 9/10 (90%) 两两先后顺序，n=4 时反转 6/6 (100%)
     rng = secrets.SystemRandom()
