@@ -9,4 +9,4 @@
 4. **废标认铁证**：整标否决仅依据 `locked_rubric.json` 中 `included_in_eval=true` 的强制废标条款及确凿原文证据；普通单项扣分归入评分表，不扩大解释为整标废标。
 
 ## 争议项复核要求
-1. **仅输出目标争议项**：通查正文、表格与原版页图并结合 `neutral_checklist.json` 校验前后自洽性，在 `item_evaluations` 中仅对 `disputed_items.json` 所列 `target_items` 1:1 给出判档、得分、逐字连续原文引文（跨句省略仅用 `……`）与精确页码（关键页损坏记“无法核验”；无头重排目录页码等比例偏移不作指错，缺章、倒挂或书签报错照常核扣；其余数组字段均填 `[]`）。
+1. **仅输出目标争议项**：通查正文、表格与原版页图并结合 `neutral_checklist.json` 校验前后自洽性，在 `item_evaluations` 中仅对 `disputed_items.json` 所列 `target_items` 1:1 给出判档、得分（每项 `anon_id` 填 `"CURRENT"`；关键页损坏设 `unverifiable_page_read_error` 且 `score=null`）、逐字连续原文引文（跨句省略仅用 `……`，确无原文填“未提及”）与精确页码（无头重排目录页码等比例偏移不作指错，缺章、倒挂或书签报错照常核扣；其余数组字段均填 `[]`）。

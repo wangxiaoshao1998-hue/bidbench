@@ -344,9 +344,11 @@ class TestArchitectureSeparation(unittest.TestCase):
     def test_exactly_three_clean_schemas(self) -> None:
         files = sorted(p.name for p in (AGENT_DIR / "schemas").glob("*.json"))
         self.assertEqual(files, ["bid_eval.schema.json", "checklist.schema.json", "rubric.schema.json"])
-        rubric_txt = (AGENT_DIR / "schemas" / "rubric.schema.json").read_text(encoding="utf-8")
-        self.assertNotIn("item_zero_or_deduction", rubric_txt)
-        self.assertNotIn("carrier_form_asymmetry", rubric_txt)
+        for fn in files:
+            stxt = (AGENT_DIR / "schemas" / fn).read_text(encoding="utf-8")
+            self.assertNotIn('"description"', stxt, f"{fn} 禁止夹带专家职责说明，所有职责必须唯一写在 agents/*.md")
+            self.assertNotIn("item_zero_or_deduction", stxt)
+            self.assertNotIn("carrier_form_asymmetry", stxt)
 
     def test_python_prompts_pure_organizer_only(self) -> None:
         orch_src = (AGENT_DIR / "orchestrator.py").read_text(encoding="utf-8")

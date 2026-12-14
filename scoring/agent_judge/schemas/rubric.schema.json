@@ -19,13 +19,13 @@
   ],
   "properties": {
     "material_sufficient_for_scoring": { "type": "boolean" },
-    "insufficient_material_reason": { "type": ["string", "null"], "description": "可计分时填 null" },
+    "insufficient_material_reason": { "type": ["string", "null"] },
     "project_title": { "type": "string" },
     "purchasing_unit": { "type": "string" },
     "scoring_method_name": { "type": "string" },
     "raw_total_score_in_tender": { "type": "number" },
-    "scorable_technical_max_score": { "type": "number", "description": "等于 sum(included_items[].max_score * item_weight)" },
-    "min_nonzero_tier_step": { "type": "number", "description": "纳入项中最小非零分档间距（>0）" },
+    "scorable_technical_max_score": { "type": "number" },
+    "min_nonzero_tier_step": { "type": "number" },
     "aggregation_rule": { "type": "string", "enum": ["direct_sum", "weighted_formula"] },
     "aggregation_formula_description": { "type": "string" },
     "included_items": {
@@ -51,7 +51,7 @@
           "item_name": { "type": "string" },
           "source_clause_and_location": { "type": "string" },
           "max_score": { "type": "number" },
-          "item_weight": { "type": "number", "description": "direct_sum 填 1.0；weighted_formula 填权重系数" },
+          "item_weight": { "type": "number" },
           "scoring_mode": { "type": "string", "enum": ["tiered", "deduction", "formula", "professional_judgment"] },
           "weight_or_calculation": { "type": "string" },
           "requires_peer_comparison": { "type": "boolean" },
@@ -103,7 +103,7 @@
         ],
         "properties": {
           "rule_id": { "type": "string" },
-          "included_in_eval": { "type": "boolean", "description": "本场凭技术标文稿可核查填 true，否则填 false" },
+          "included_in_eval": { "type": "boolean" },
           "consequence_type": {
             "type": "string",
             "enum": ["whole_bid_disqualification", "accumulated_threshold_disqualification"]

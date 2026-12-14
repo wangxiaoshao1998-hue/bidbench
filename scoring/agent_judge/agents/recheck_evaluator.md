@@ -10,4 +10,4 @@
 
 ## 复核定分要求
 1. **逐条清单回查**：对 `neutral_checklist.json` 中的每一项 1:1 回查完整原卷并输出 `audit_results`（对本卷不适用的设 `applicable=false`，适用的须附标书逐字连续原文及精确页码）。
-2. **全项统一尺度定分**：结合清单核实结果，对 `locked_rubric.json` 的 `included_items` 与 `included_in_eval=true` 否决项 1:1 给出最终判档与证据（`requires_peer_comparison=true` 排位项保持 `evaluation_status="pending_peer_comparison"`、`score=null`；关键页损坏记“无法核验”不判漏答；无头重排目录页码等比例偏移不作指错，缺章、倒挂或书签报错照常核扣；跨句省略仅用 `……`；`substantive_findings` 填 `[]`）。
+2. **全项统一尺度定分**：结合清单核实结果，对 `locked_rubric.json` 的 `included_items`（每项 `anon_id` 填 `"CURRENT"`）与 `included_in_eval=true` 否决项 1:1 给出最终判档与逐字连续原文证据（跨句省略仅用 `……`，确无原文填“未提及”；`requires_peer_comparison=true` 排位项保持 `evaluation_status="pending_peer_comparison"`、`score=null`；关键页损坏设 `unverifiable_page_read_error` / `unverifiable` 且 `score=null`，不判漏答；无头重排目录页码等比例偏移不作指错，缺章、倒挂或书签报错照常核扣；`substantive_findings` 填 `[]`）。

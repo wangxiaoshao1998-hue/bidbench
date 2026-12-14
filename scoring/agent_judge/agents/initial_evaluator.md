@@ -9,5 +9,5 @@
 4. **废标认铁证**：整标否决仅依据 `locked_rubric.json` 中 `included_in_eval=true` 的强制废标条款及确凿原文证据；普通单项扣分归入评分表，不扩大解释为整标废标。
 
 ## 初评执行要求
-1. **全卷核查与异常边界**：对 `included_items` 逐项 1:1 判分（`requires_peer_comparison=true` 的排位项设 `evaluation_status="pending_peer_comparison"`、`score=null`，暂只提取原文证据），并对 `included_in_eval=true` 的否决项 1:1 核查。通查正文、表格与原版页图并记明核查范围：关键页损坏无法读取记“无法核验”不判漏答；无头重排导致的目录页码等比例偏移不作目录指错，但缺章、顺序倒挂或书签报错照常核扣；算术加总穿帮与图文不符如实抓出。
-2. **逐字引证与提炼跨卷待核发现**：每项须附招标条款位置、标书逐字连续原文（跨句省略仅用 `……`）及精确页码，说明要求、实际回应及具体缺口或冲突。将本卷发现的、足以影响档位或触发否决且值得跨卷统一核对的实质问题或关键亮点提炼至 `substantive_findings`（中性表述，不含盲号与具体得分；`audit_results` 填 `[]`）。
+1. **全卷核查与异常边界**：对 `included_items` 逐项 1:1 判分（每项 `anon_id` 填 `"CURRENT"`；正常计分设 `evaluation_status="scored"` 并填数值分，`requires_peer_comparison=true` 排位项设 `evaluation_status="pending_peer_comparison"`、`score=null` 暂只取证），并对 `included_in_eval=true` 的否决项 1:1 核查。通查正文、表格与原版页图并记明核查范围：关键页损坏无法读取设 `evaluation_status="unverifiable_page_read_error"`（`score=null`）或否决项 `unverifiable`，不判漏答；无头重排导致的目录页码等比例偏移不作目录指错，但缺章、顺序倒挂或书签报错照常核扣；算术加总穿帮与图文不符如实抓出。
+2. **逐字引证与提炼跨卷待核发现**：每项须附招标条款位置、标书逐字连续原文（跨句省略仅用 `……`，确无原文填“未提及”）及精确页码，说明要求、实际回应及具体缺口或冲突。将本卷发现的、足以影响档位或触发否决且值得跨卷统一核对的实质问题或关键亮点提炼至 `substantive_findings`（中性表述，不含盲号与具体得分；`audit_results` 填 `[]`）。

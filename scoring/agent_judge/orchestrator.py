@@ -714,15 +714,11 @@ def lock_case_rubric_symmetric(
         fa, fb = pool.submit(_draft, "1A"), pool.submit(_draft, "1B")
         da, db = fa.result(), fb.result()
 
-    ia, ib = validate_rubric_arithmetic(da), validate_rubric_arithmetic(db)
-    if not ia and not ib and da == db:
+    if da == db:
         locked = da
     else:
         rng = secrets.SystemRandom()
-        pair = [("草案甲", da, ia), ("草案乙", db, ib)]
-        if rng.random() < 0.5:
-            pair = [("草案甲", db, ib), ("草案乙", da, ia)]
-        arb_payload = {k: {"arithmetic_warnings": w, "rubric": r} for k, r, w in pair}
+        arb_payload = {"草案甲": da, "草案乙": db} if rng.random() >= 0.5 else {"草案甲": db, "草案乙": da}
         locked = run_isolated_codex(
             codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
             mount_map={"AGENTS.md": AGENTS_DIR / "rubric_arbitrator.md", "tender": tender_prep_dir},
