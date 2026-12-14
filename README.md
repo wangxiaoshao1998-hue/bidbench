@@ -10,7 +10,7 @@ BidBench 是面向中国真实公开招标场景、全流程留痕且支持逐�
 2. **云端隔离双盲锁表**：[`.github/workflows/lock-rubric.yml`](.github/workflows/lock-rubric.yml)（在零参评标书输入的独立云端沙盒中双盲提取本项目原评分表并签入 Sigstore Rekor）；
 3. **参评原件交卷双向锁证与未交卷对称归因**：[`scoring/agent_judge/lock_submissions.py`](scoring/agent_judge/lock_submissions.py)（1:1 锁定 5 家首次任务号、附件清单、`.docx` 字节数与 SHA-256；喜鹊未交卷强制记 `0.0` 分零免责，非关联产品支持操作失误/拒测/访问受限无分单列与同题两两比较）；
 4. **首轮有效成绩唯一入榜盲评与离线硬核验**：
-   - 评审指令（14 行，零品牌词，自 `2026-12-11` 以 `v2.0` 冻结，后续变更须提前公示满 7 天）：[`scoring/agent_judge/SKILL.md`](scoring/agent_judge/SKILL.md)
+   - 裁判规则（14 行原生 `AGENTS.md`，零品牌词，自 `2026-12-11` 以 `v2.0` 冻结，后续变更须提前公示满 7 天）：[`scoring/agent_judge/AGENTS.md`](scoring/agent_judge/AGENTS.md)
    - 盲评调度器：[`scoring/agent_judge/orchestrator.py`](scoring/agent_judge/orchestrator.py)
    - 首轮成绩防覆盖归档器：[`scoring/agent_judge/publish_verified_run.py`](scoring/agent_judge/publish_verified_run.py)
    - 离线核验器：[`scoring/agent_judge/verify_run_bundle.py`](scoring/agent_judge/verify_run_bundle.py)

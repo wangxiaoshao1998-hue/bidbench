@@ -90,8 +90,10 @@ def verify_bundle(out_dir: Path, *, min_quote_hit_rate: float = 90.0, case_dir: 
             errors.append(f"[start-anchor] case_id 不一致: {anc['case_id']} != {summary.get('case_id')}")
         if anc.get("tender_bundle_sha256") and summary.get("tender_sha256") and anc["tender_bundle_sha256"] != summary["tender_sha256"]:
             errors.append("[start-anchor] tender_sha256 不一致")
-        if anc.get("skill_sha256") and summary.get("skill_sha256") and anc["skill_sha256"] != summary["skill_sha256"]:
-            errors.append("[start-anchor] skill_sha256 不一致")
+        anc_ag = anc.get("agents_md_sha256") or anc.get("skill_sha256")
+        sum_ag = summary.get("agents_md_sha256") or summary.get("skill_sha256")
+        if anc_ag and sum_ag and anc_ag != sum_ag:
+            errors.append("[start-anchor] agents_md_sha256 不一致")
         if anc.get("locked_rubric_sha256") and summary.get("locked_rubric_sha256") and anc["locked_rubric_sha256"] != summary["locked_rubric_sha256"]:
             errors.append("[start-anchor] locked_rubric_sha256 不一致")
 

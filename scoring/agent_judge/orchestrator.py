@@ -5,7 +5,7 @@
 1. 锁表（1A ∥ 1B，结构分歧时 1C 仲裁）；
 2. 单卷物理隔离盲评（5 并发无状态沙盒）；
 3. 跨卷中性复核定分（1 轮清单回查 + 可选排位项双置换）与纯数学算分/近分复核。
-全部评标业务规则唯一位于 `SKILL.md`；全部 Agent 调用共用同一个去业务化提示词模板。
+全部评标业务规则唯一位于 `AGENTS.md`（由 Codex 在每个沙盒根目录自动加载）；全部 Agent 调用共用同一个去业务化提示词模板。
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ from scoring.doc_parser import sha256_file  # noqa: E402
 
 AGENT_DIR = Path(__file__).resolve().parent
 SCHEMAS_DIR = AGENT_DIR / "schemas"
-SKILL_PATH = AGENT_DIR / "SKILL.md"
+AGENTS_PATH = AGENT_DIR / "AGENTS.md"
 REDACTION_JSON = REPO_ROOT / "scoring" / "brand_redaction.json"
 
 DEFAULT_CODEX_TIMEOUT_SEC = int(os.environ.get("BIDBENCH_CODEX_TIMEOUT_SEC", "2700") or "2700")
@@ -720,12 +720,12 @@ def lock_case_rubric_symmetric(
         return rubric
 
     prompt_s1 = build_task_prompt(
-        "请严格按 `SKILL.md` 的「评审原则」与「阶段指导 · 1. 锁评分表」提取本题评分表并输出 JSON。",
-        ["SKILL.md", "tender/tender_pages.md", "tender/pages/*.jpg"],
+        "请严格按 `AGENTS.md` 的「评审原则」与「阶段指导 · 1. 锁评分表」提取本题评分表并输出 JSON。",
+        ["tender/tender_pages.md", "tender/pages/*.jpg"],
         [
-            "按 `SKILL.md` 填写 `material_sufficient_for_scoring` 与 `insufficient_material_reason`（可计分填 `null`）。",
+            "按 `AGENTS.md` 填写 `material_sufficient_for_scoring` 与 `insufficient_material_reason`（可计分填 `null`）。",
             "`aggregation_rule` 为 `direct_sum` 时 `item_weight` 填 `1.0`，`weighted_formula` 时填权重系数，满足 `sum(max_score * item_weight) == scorable_technical_max_score`，并填写 `min_nonzero_tier_step`。",
-            "按 `SKILL.md` 填写 `disqualification_rules[].included_in_eval`（纳入核查填 `true`，排除填 `false`）。",
+            "按 `AGENTS.md` 填写 `disqualification_rules[].included_in_eval`（纳入核查填 `true`，排除填 `false`）。",
         ],
     )
 
@@ -744,7 +744,7 @@ def lock_case_rubric_symmetric(
             return json.loads(out_p.read_text(encoding="utf-8"))
         return run_isolated_codex(
             codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-            mount_map={"SKILL.md": SKILL_PATH, "tender": tender_prep_dir},
+            mount_map={"AGENTS.md": AGENTS_PATH, "tender": tender_prep_dir},
             prompt=prompt_s1, schema_path=SCHEMAS_DIR / "rubric.schema.json",
             out_json_path=out_p, events_log_path=logs_dir / f"stage1_draft_{tag}.events.jsonl",
             validator=_valid, timeout_sec=1800,
@@ -765,13 +765,13 @@ def lock_case_rubric_symmetric(
             pair = [("草案甲", db, ib), ("草案乙", da, ia)]
         arb_payload = {k: {"arithmetic_warnings": w, "rubric": r} for k, r, w in pair}
         prompt_1c = build_task_prompt(
-            "请严格按 `SKILL.md` 对两份匿名评分表草案仲裁并输出最终评分表 JSON。",
-            ["SKILL.md", "tender/", "drafts_to_arbitrate.json"],
+            "请严格按 `AGENTS.md` 对两份匿名评分表草案仲裁并输出最终评分表 JSON。",
+            ["tender/", "drafts_to_arbitrate.json"],
             ["输出完整评分表 JSON，满足 `sum(max_score * item_weight) == scorable_technical_max_score`。"],
         )
         locked = run_isolated_codex(
             codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-            mount_map={"SKILL.md": SKILL_PATH, "tender": tender_prep_dir},
+            mount_map={"AGENTS.md": AGENTS_PATH, "tender": tender_prep_dir},
             inline_files={"drafts_to_arbitrate.json": json.dumps(arb_payload, ensure_ascii=False, indent=2)},
             prompt=prompt_1c, schema_path=SCHEMAS_DIR / "rubric.schema.json",
             out_json_path=s1_json, events_log_path=logs_dir / "stage1_arbitrate_1C.events.jsonl",
@@ -930,7 +930,7 @@ def run_pipeline(
             "reasoning_effort": reasoning_effort,
             "auth_channel": auth_channel,
             "tender_sha256": tender_manifest["source_sha256"],
-            "skill_sha256": sha256_file(SKILL_PATH),
+            "agents_md_sha256": sha256_file(AGENTS_PATH),
             "locked_rubric_sha256": sha256_file(s1_json),
             "scorable_technical_max_score": tech_max,
         }
@@ -1018,13 +1018,13 @@ def run_pipeline(
             validate_evaluation_bijection(res, locked_rubric, f"Step2-{aid}")
             return aid, res
         prompt = build_task_prompt(
-            f"请严格按 `SKILL.md` 的「评审原则」与「阶段指导 · 2. 单卷初评」对匿名标书 `{aid}` 独立初评并输出 JSON。",
-            ["SKILL.md", "locked_rubric.md", "locked_rubric.json", "tender/", "submission/submission_pages.md", "submission/submission_structured.md", "submission/pages/*.jpg", "submission/media/", "submission/media_index.json", "submission/toc_diagnostics.json"],
+            f"请严格按 `AGENTS.md` 的「评审原则」与「阶段指导 · 2. 单卷初评」对匿名标书 `{aid}` 独立初评并输出 JSON。",
+            ["locked_rubric.md", "locked_rubric.json", "tender/", "submission/submission_pages.md", "submission/submission_structured.md", "submission/pages/*.jpg", "submission/media/", "submission/media_index.json", "submission/toc_diagnostics.json"],
             [
                 f"`item_evaluations` 与 `included_items` 1:1 对应（每项 `anon_id` 填 `{aid}`），`disqualification_checks` 与 `included_in_eval=true` 否决项 1:1 对应；`audit_results` 输出空数组 `[]`。",
                 "`evaluation_status` 填 `scored`、`pending_peer_comparison`（`score` 填 `null`）或 `unverifiable_page_read_error`（`score` 填 `null`）。",
                 "`verbatim_quote` 与 `evidence_quote` 须从 `submission/` 原文逐字连续摘录（跨句省略仅用 `……`）。",
-                "按 `SKILL.md`「3. 跨卷复核与排位」将需跨卷核对的发现填入 `substantive_findings`（不含盲号与分数）。",
+                "按 `AGENTS.md`「3. 跨卷复核与排位」将需跨卷核对的发现填入 `substantive_findings`（不含盲号与分数）。",
             ],
         )
 
@@ -1036,7 +1036,7 @@ def run_pipeline(
 
         res = run_isolated_codex(
             codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-            mount_map={"SKILL.md": SKILL_PATH, "locked_rubric.json": s1_json, "locked_rubric.md": s1_md, "tender": tender_prep, "submission": prep_root / "submissions" / aid},
+            mount_map={"AGENTS.md": AGENTS_PATH, "locked_rubric.json": s1_json, "locked_rubric.md": s1_md, "tender": tender_prep, "submission": prep_root / "submissions" / aid},
             prompt=prompt, schema_path=SCHEMAS_DIR / "bid_eval.schema.json",
             out_json_path=out_p, events_log_path=logs_dir / f"stage2_initial_{aid}.events.jsonl", validator=_val,
         )
@@ -1083,8 +1083,8 @@ def run_pipeline(
                 txt = re.sub(r"(?:得|扣|给|计)\s*\d+(?:\.\d+)?\s*分", "[影响判档]", txt)
                 pool_obs.append({"target_id": fd["target_id"], "kind": fd["kind"], "observation": txt})
         prompt_3a = build_task_prompt(
-            "请严格按 `SKILL.md`「阶段指导 · 3. 跨卷复核与排位」汇总生成中性复核清单 JSON。",
-            ["SKILL.md", "locked_rubric.md", "locked_rubric.json", "stripped_observations.json", "tender/"],
+            "请严格按 `AGENTS.md`「阶段指导 · 3. 跨卷复核与排位」汇总生成中性复核清单 JSON。",
+            ["locked_rubric.md", "locked_rubric.json", "stripped_observations.json", "tender/"],
             [
                 "`checklist_items` 不超过 15 条；`related_item_or_rule_id` 须精确匹配 `locked_rubric.json` 中的原始 `item_id` 或 `rule_id`。",
                 "`neutral_question` 不得含盲号与分数字样。",
@@ -1092,7 +1092,7 @@ def run_pipeline(
         )
         checklist_obj = run_isolated_codex(
             codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-            mount_map={"SKILL.md": SKILL_PATH, "locked_rubric.json": s1_json, "locked_rubric.md": s1_md, "tender": tender_prep},
+            mount_map={"AGENTS.md": AGENTS_PATH, "locked_rubric.json": s1_json, "locked_rubric.md": s1_md, "tender": tender_prep},
             inline_files={"stripped_observations.json": json.dumps(pool_obs, ensure_ascii=False, indent=2)},
             prompt=prompt_3a, schema_path=SCHEMAS_DIR / "checklist.schema.json",
             out_json_path=s3a_path, events_log_path=logs_dir / "stage3a_build_checklist.events.jsonl", validator=_val_3a,
@@ -1110,8 +1110,8 @@ def run_pipeline(
             validate_evaluation_bijection(res, locked_rubric, f"Step3B-{aid}")
             return aid, res
         prompt = build_task_prompt(
-            f"请严格按 `SKILL.md` 对匿名标书 `{aid}` 携中性清单回查原卷并给出复核定分 JSON。",
-            ["SKILL.md", "locked_rubric.md", "locked_rubric.json", "neutral_checklist.json", "tender/", "submission/"],
+            f"请严格按 `AGENTS.md` 对匿名标书 `{aid}` 携中性清单回查原卷并给出复核定分 JSON。",
+            ["locked_rubric.md", "locked_rubric.json", "neutral_checklist.json", "tender/", "submission/"],
             [
                 f"`audit_results` 与 `neutral_checklist.json` 1:1 对应（不适用设 `applicable=false`）；`item_evaluations` 与 `included_items` 1:1 对应（`anon_id` 填 `{aid}`）；`disqualification_checks` 与 `included_in_eval=true` 否决项 1:1 对应；`substantive_findings` 输出 `[]`。",
                 "所有引文须从 `submission/` 原文逐字连续摘录（跨句省略仅用 `……`）。",
@@ -1130,7 +1130,7 @@ def run_pipeline(
 
         res = run_isolated_codex(
             codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-            mount_map={"SKILL.md": SKILL_PATH, "locked_rubric.json": s1_json, "locked_rubric.md": s1_md, "neutral_checklist.json": s3a_path, "tender": tender_prep, "submission": prep_root / "submissions" / aid},
+            mount_map={"AGENTS.md": AGENTS_PATH, "locked_rubric.json": s1_json, "locked_rubric.md": s1_md, "neutral_checklist.json": s3a_path, "tender": tender_prep, "submission": prep_root / "submissions" / aid},
             prompt=prompt, schema_path=SCHEMAS_DIR / "bid_eval.schema.json",
             out_json_path=out_p, events_log_path=logs_dir / f"stage3b_recheck_{aid}.events.jsonl", validator=_val,
         )
@@ -1161,8 +1161,8 @@ def run_pipeline(
             pack = {"peer_items_rubric": peer_items, "submissions": [{"anon_id": pc, "extracted_evidence": ev_by_p[pc]} for pc in ord_ps]}
             exp_pairs = {(pc, it["item_id"]) for pc in ord_ps for it in peer_items}
             prompt_p = build_task_prompt(
-                "请严格按 `SKILL.md`「阶段指导 · 3. 跨卷复核与排位」对横向排位项比对给分并输出 JSON。",
-                ["SKILL.md", "tender/", "peer_evidence_pack.json"],
+                "请严格按 `AGENTS.md`「阶段指导 · 3. 跨卷复核与排位」对横向排位项比对给分并输出 JSON。",
+                ["tender/", "peer_evidence_pack.json"],
                 ["`item_evaluations` 须精确覆盖全部 `(anon_id, item_id)` 组合并给出有效分值；其余数组字段输出 `[]`。"],
             )
 
@@ -1178,7 +1178,7 @@ def run_pipeline(
             else:
                 po = run_isolated_codex(
                     codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-                    mount_map={"SKILL.md": SKILL_PATH, "tender": tender_prep},
+                    mount_map={"AGENTS.md": AGENTS_PATH, "tender": tender_prep},
                     inline_files={"peer_evidence_pack.json": json.dumps(pack, ensure_ascii=False, indent=2)},
                     prompt=prompt_p, schema_path=SCHEMAS_DIR / "bid_eval.schema.json",
                     out_json_path=peer_out_p,
@@ -1315,8 +1315,8 @@ def run_pipeline(
             fcode = f"DISPUTE-{ci+1:02d}-{idx_r:02d}"
             sub_r = {"project_title": locked_rubric["project_title"], "target_items": [it for it in locked_rubric["included_items"] if it["item_id"] in diff_set]}
             dp_prompt = build_task_prompt(
-                f"请严格按 `SKILL.md` 对匿名标书 `{fcode}` 就所列争议项独立复核判档并输出 JSON。",
-                ["SKILL.md", "locked_rubric.md", "locked_rubric.json", "neutral_checklist.json", "disputed_items.json", "tender/", "submission/"],
+                f"请严格按 `AGENTS.md` 对匿名标书 `{fcode}` 就所列争议项独立复核判档并输出 JSON。",
+                ["locked_rubric.md", "locked_rubric.json", "neutral_checklist.json", "disputed_items.json", "tender/", "submission/"],
                 [
                     f"`item_evaluations` 仅输出 `disputed_items.json` 中 `target_items` 所列项（`anon_id` 填 `{fcode}`）；其余数组字段输出 `[]`。",
                     "所有引文须从 `submission/` 原文逐字连续摘录（跨句省略仅用 `……`）。",
@@ -1341,7 +1341,7 @@ def run_pipeline(
 
             dp_out = run_isolated_codex(
                 codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-                mount_map={"SKILL.md": SKILL_PATH, "locked_rubric.md": s1_md, "locked_rubric.json": s1_json, "neutral_checklist.json": s3a_path, "tender": tender_prep, "submission": prep_root / "submissions" / oaid},
+                mount_map={"AGENTS.md": AGENTS_PATH, "locked_rubric.md": s1_md, "locked_rubric.json": s1_json, "neutral_checklist.json": s3a_path, "tender": tender_prep, "submission": prep_root / "submissions" / oaid},
                 inline_files={"disputed_items.json": json.dumps(sub_r, ensure_ascii=False, indent=2)},
                 prompt=dp_prompt, schema_path=SCHEMAS_DIR / "bid_eval.schema.json",
                 out_json_path=artifacts_dir / f"stage4_rechk_{pair_tag}_{fcode}.json",
@@ -1429,7 +1429,7 @@ def run_pipeline(
         "judge_model": model,
         "reasoning_effort": reasoning_effort,
         "auth_channel": auth_channel,
-        "skill_sha256": sha256_file(SKILL_PATH),
+        "agents_md_sha256": sha256_file(AGENTS_PATH),
         "tender_sha256": tender_manifest["source_sha256"],
         "locked_rubric_sha256": sha256_file(s1_json),
         "blind_key_commitment_sha256": blind_key["commitment_sha256"],

@@ -2,7 +2,7 @@
 """BidBench 极简评标引擎核心测试套件（test_judge.py）。
 
 覆盖五大防线：
-1. 架构解耦门禁（SKILL.md 唯一原则真源、仅 3 个纯净 Schema、Python 提示词 100% 经由 build_task_prompt 且零业务规则渗入）；
+1. 架构解耦门禁（AGENTS.md 唯一原则真源且由 Codex 原生自动加载、仅 3 个纯净 Schema、Python 提示词 100% 经由 build_task_prompt 且零业务规则渗入）；
 2. 文档物理预处理（.docx 品牌/隐藏白字/微缩字/前置免责页清洗、深底白字表头保护、LibreOffice 渲染与纯数值 toc_diagnostics）；
 3. 纯数学统分与排序（算术守恒、跨草案实质比对、对称分母、废标与无法核验边界、标准竞争排名、引文精确回查、无不动点双置换）；
 4. 离线零信任核验器（端到端合成包放行 + 篡改分数/复用 thread_id/品牌泄漏/虚假废标引文/喜鹊免责/漏审近分争议全拦截）；
@@ -240,11 +240,11 @@ def _build_synthetic_bundle(root: Path) -> tuple[Path, Path]:
             encoding="utf-8",
         )
 
-    skill_sha = orchestrator.sha256_bytes((AGENT_DIR / "SKILL.md").read_bytes())
+    agents_sha = orchestrator.sha256_bytes((AGENT_DIR / "AGENTS.md").read_bytes())
     rub_sha = orchestrator.sha256_bytes(s1_p.read_bytes())
     tender_sha = "0" * 64
     (out_dir / "start-anchor.json").write_text(
-        json.dumps({"case_id": "M999", "tender_bundle_sha256": tender_sha, "skill_sha256": skill_sha, "locked_rubric_sha256": rub_sha}, ensure_ascii=False),
+        json.dumps({"case_id": "M999", "tender_bundle_sha256": tender_sha, "agents_md_sha256": agents_sha, "locked_rubric_sha256": rub_sha}, ensure_ascii=False),
         encoding="utf-8",
     )
 
@@ -289,7 +289,7 @@ def _build_synthetic_bundle(root: Path) -> tuple[Path, Path]:
         "generated_at_utc": "2026-12-14T00:00:00+00:00",
         "case_id": "M999", "project_title": rubric["project_title"],
         "judge_model": "gpt-6.2-astra", "reasoning_effort": "max", "auth_channel": "chatgpt_subscription",
-        "skill_sha256": skill_sha, "tender_sha256": tender_sha, "locked_rubric_sha256": rub_sha,
+        "agents_md_sha256": agents_sha, "tender_sha256": tender_sha, "locked_rubric_sha256": rub_sha,
         "blind_key_commitment_sha256": commit_sha, "scorable_technical_max_score": 50.0,
         "min_nonzero_tier_step": 1.0, "dispute_threshold": 2.0,
         "scoreboard": scoreboard, "failed_contestants": [],
@@ -302,14 +302,15 @@ def _build_synthetic_bundle(root: Path) -> tuple[Path, Path]:
 
 
 class TestArchitectureSeparation(unittest.TestCase):
-    def test_skill_single_source_and_zero_brands(self) -> None:
-        skill = (AGENT_DIR / "SKILL.md").read_text(encoding="utf-8")
+    def test_agents_md_single_source_and_zero_brands(self) -> None:
+        self.assertFalse((AGENT_DIR / "SKILL.md").exists(), "旧 SKILL.md 应已统一迁移为裁判原生 AGENTS.md")
+        agents_txt = (AGENT_DIR / "AGENTS.md").read_text(encoding="utf-8")
         mirror = (REPO_ROOT / "docs" / "judging-skill-v2.md").read_text(encoding="utf-8")
-        self.assertEqual(skill, mirror, "SKILL.md 与 docs/judging-skill-v2.md 必须逐字节一致")
-        self.assertLessEqual(len(skill.splitlines()), 25, "SKILL.md 应保持极简原则篇幅")
+        self.assertEqual(agents_txt, mirror, "AGENTS.md 与 docs/judging-skill-v2.md 必须逐字节一致")
+        self.assertLessEqual(len(agents_txt.splitlines()), 25, "AGENTS.md 应保持极简原则篇幅")
         brand_pats, _, _ = doc_prep.load_brand_redactor(orchestrator.REDACTION_JSON)
         for bp in brand_pats:
-            self.assertIsNone(bp.search(skill), f"SKILL.md 禁止出现品牌词: {bp.pattern}")
+            self.assertIsNone(bp.search(agents_txt), f"AGENTS.md 禁止出现品牌词: {bp.pattern}")
 
     def test_exactly_three_clean_schemas(self) -> None:
         files = sorted(p.name for p in (AGENT_DIR / "schemas").glob("*.json"))
@@ -344,10 +345,15 @@ class TestArchitectureSeparation(unittest.TestCase):
             self.assertIsNotNone(kw, "run_isolated_codex 必须显式传 prompt")
             self.assertIsInstance(kw.value, ast.Name)
             self.assertIn(kw.value.id, prompt_vars, f"prompt 变量 {kw.value.id} 未经 build_task_prompt 组装")
+            mkw = next((k for k in call.keywords if k.arg == "mount_map"), None)
+            self.assertIsNotNone(mkw, "run_isolated_codex 必须显式传 mount_map")
+            self.assertIsInstance(mkw.value, ast.Dict)
+            mkeys = [k.value for k in mkw.value.keys if isinstance(k, ast.Constant)]
+            self.assertIn("AGENTS.md", mkeys, "每个裁判沙盒根目录必须挂载原生 AGENTS.md")
 
-        built = orchestrator.build_task_prompt("测试任务", ["SKILL.md"], ["输出 JSON"])
+        built = orchestrator.build_task_prompt("测试任务", ["tender/"], ["输出 JSON"])
         self.assertIn("安全反注入声明", built)
-        self.assertIn("`SKILL.md`", built)
+        self.assertIn("`tender/`", built)
 
 
 class TestDocPrep(unittest.TestCase):

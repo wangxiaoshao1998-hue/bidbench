@@ -360,7 +360,7 @@ jobs:
               "judge_model": os.environ["INPUT_JUDGE_MODEL"],
               "reasoning_effort": os.environ["INPUT_REASONING_EFFORT"],
               "codex_version": codex_ver,
-              "skill_sha256": hashlib.sha256(Path("scoring/agent_judge/SKILL.md").read_bytes()).hexdigest(),
+              "agents_md_sha256": hashlib.sha256(Path("scoring/agent_judge/AGENTS.md").read_bytes()).hexdigest(),
               "orchestrator_sha256": hashlib.sha256(Path("scoring/agent_judge/orchestrator.py").read_bytes()).hexdigest(),
               "doc_prep_sha256": hashlib.sha256(Path("scoring/agent_judge/doc_prep.py").read_bytes()).hexdigest(),
               "verify_script_sha256": hashlib.sha256(Path("scoring/agent_judge/verify_run_bundle.py").read_bytes()).hexdigest(),
