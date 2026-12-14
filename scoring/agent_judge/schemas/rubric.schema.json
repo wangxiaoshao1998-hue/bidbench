@@ -26,10 +26,7 @@
     "raw_total_score_in_tender": { "type": "number" },
     "scorable_technical_max_score": { "type": "number" },
     "min_nonzero_tier_step": { "type": "number" },
-    "aggregation_rule": {
-      "type": "string",
-      "enum": ["direct_sum", "weighted_formula"]
-    },
+    "aggregation_rule": { "type": "string", "enum": ["direct_sum", "weighted_formula"] },
     "aggregation_formula_description": { "type": "string" },
     "included_items": {
       "type": "array",
@@ -55,10 +52,7 @@
           "source_clause_and_location": { "type": "string" },
           "max_score": { "type": "number" },
           "item_weight": { "type": "number" },
-          "scoring_mode": {
-            "type": "string",
-            "enum": ["tiered", "deduction", "formula", "professional_judgment"]
-          },
+          "scoring_mode": { "type": "string", "enum": ["tiered", "deduction", "formula", "professional_judgment"] },
           "weight_or_calculation": { "type": "string" },
           "requires_peer_comparison": { "type": "boolean" },
           "tender_verbatim_criteria": { "type": "string" },
@@ -84,12 +78,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "item_name",
-          "source_clause_and_location",
-          "max_score",
-          "exclusion_reason"
-        ],
+        "required": ["item_name", "source_clause_and_location", "max_score", "exclusion_reason"],
         "properties": {
           "item_name": { "type": "string" },
           "source_clause_and_location": { "type": "string" },
@@ -117,11 +106,7 @@
           "included_in_eval": { "type": "boolean" },
           "consequence_type": {
             "type": "string",
-            "enum": [
-              "whole_bid_disqualification",
-              "item_zero_or_deduction",
-              "accumulated_threshold_disqualification"
-            ]
+            "enum": ["whole_bid_disqualification", "accumulated_threshold_disqualification"]
           },
           "accumulated_threshold_count": { "type": ["integer", "null"] },
           "source_clause_and_location": { "type": "string" },

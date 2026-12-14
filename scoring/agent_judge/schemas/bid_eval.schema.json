@@ -2,7 +2,13 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "additionalProperties": false,
-  "required": ["item_evaluations", "disqualification_checks"],
+  "required": [
+    "item_evaluations",
+    "disqualification_checks",
+    "audit_results",
+    "substantive_findings",
+    "unverifiable_matters"
+  ],
   "properties": {
     "item_evaluations": {
       "type": "array",
@@ -10,6 +16,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "anon_id",
           "item_id",
           "item_name",
           "max_score",
@@ -22,6 +29,7 @@
           "reasoning"
         ],
         "properties": {
+          "anon_id": { "type": "string" },
           "item_id": { "type": "string" },
           "item_name": { "type": "string" },
           "max_score": { "type": "number" },
@@ -54,22 +62,55 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "rule_id",
-          "status",
-          "evidence_quote",
-          "location",
-          "explanation"
-        ],
+        "required": ["rule_id", "status", "evidence_quote", "location", "explanation"],
         "properties": {
           "rule_id": { "type": "string" },
-          "status": {
-            "type": "string",
-            "enum": ["not_triggered", "triggered", "unverifiable"]
-          },
+          "status": { "type": "string", "enum": ["not_triggered", "triggered", "unverifiable"] },
           "evidence_quote": { "type": "string" },
           "location": { "type": "string" },
           "explanation": { "type": "string" }
+        }
+      }
+    },
+    "audit_results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["check_id", "related_item_or_rule_id", "applicable", "conclusion", "verbatim_quote", "location"],
+        "properties": {
+          "check_id": { "type": "string" },
+          "related_item_or_rule_id": { "type": "string" },
+          "applicable": { "type": "boolean" },
+          "conclusion": { "type": "string" },
+          "verbatim_quote": { "type": "string" },
+          "location": { "type": "string" }
+        }
+      }
+    },
+    "substantive_findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target_id", "kind", "neutral_summary"],
+        "properties": {
+          "target_id": { "type": "string" },
+          "kind": { "type": "string", "enum": ["issue", "highlight"] },
+          "neutral_summary": { "type": "string" }
+        }
+      }
+    },
+    "unverifiable_matters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["matter", "location", "reason"],
+        "properties": {
+          "matter": { "type": "string" },
+          "location": { "type": "string" },
+          "reason": { "type": "string" }
         }
       }
     }

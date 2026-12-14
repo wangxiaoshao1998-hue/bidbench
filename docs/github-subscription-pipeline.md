@@ -83,7 +83,7 @@ git push -u origin main
 # 1. 验证该证据包确由 GitHub 官方服务器按当期公开代码哈希生成（非本地私跑伪造）
 gh attestation verify judging-evidence-bundle.tar.gz --repo <ORG>/<REPO>
 
-# 2. 离线重算加盐盲号承诺、零品牌/免责页泄漏、40+ 独立会话唯一性、100分制算分双射与 90%+ 原文逐字引文回查
+# 2. 离线重算加盐盲号承诺、零品牌/免责页泄漏、多阶段独立物理会话唯一性、100分制算分双射与 90%+ 原文逐字引文回查
 mkdir -p /tmp/verify_match && tar -xzf judging-evidence-bundle.tar.gz -C /tmp/verify_match
 python3 scoring/agent_judge/verify_run_bundle.py --out-dir /tmp/verify_match --min-quote-hit-rate 90.0
 ```

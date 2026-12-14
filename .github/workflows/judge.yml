@@ -4,7 +4,7 @@
 #    - [Lock 1 · 硬门禁 + 订阅预检 + 起跑锁场次] 强制核验正式场次已具备赛前锁定评分表与 submissions-lock.json
 #      （1:1 参评名单双射、拒绝 LFS 指针文件、核对字节数与 SHA-256），完成专用订阅凭证余量 (>=2h) 与 bwrap 沙盒预检后，
 #      将起跑锚点签入全球 Sigstore Rekor 透明账本（起跑后任何失败或手动取消均自动签发 aborted-run-receipt.json）；
-#    - [Lock 2 · 物理隔离对称盲评] 40+ 个独立 /tmp 一次性只读沙盒会话运行公开明文 orchestrator.py；
+#    - [Lock 2 · 物理隔离对称盲评] 多阶段独立 /tmp 一次性只读沙盒会话运行公开明文 orchestrator.py；
 #    - [Lock 3 · 六重硬核验、Sigstore 签章与 GitHub Release 永久归档] 通过 verify_run_bundle.py 与 scrub-check 后，
 #      将全量 JSONL 原始通信流与最终报告签入 Sigstore Rekor，同时永久归档至 GitHub Release 并自动更新排行榜快照。
 # 2. 专用订阅号安全隔离:
@@ -204,7 +204,7 @@ jobs:
               if amend_issue_num < 1:
                   raise RuntimeError(f"[非法异议单号] amend_issue 必须 >= 1，当前为 {amend_issue_num}")
               if not amend_reason_raw:
-                  raise RuntimeError("[缺少更正依据] 传入 amend_issue 时必须同时填写非空 amend_reason（避免跑完 40+ AI 会话后在发布阶段失败）！")
+                  raise RuntimeError("[缺少更正依据] 传入 amend_issue 时必须同时填写非空 amend_reason（避免跑完多阶段 AI 会话后在发布阶段失败）！")
               chk_iss = subprocess.run(
                   ["gh", "issue", "view", str(amend_issue_num), "--repo", os.environ["GITHUB_REPOSITORY"], "--json", "number,state"],
                   capture_output=True,
