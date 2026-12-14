@@ -3,7 +3,7 @@
 - **适用阶段**：首期正式赛季（纯体系一：严格依据招标文件原评分办法计分与排名，统一折算为 100 分制保留 1 位小数同分并列，并列披露触发废标项；一周约 2 场、一月约 8 场）。
 - **核心代码组件**：
   - 开赛前 5 家专号余额冗余硬门禁（`>= 2 本` 水位）：[`sampling/preflight_balance_gate.py`](../sampling/preflight_balance_gate.py)
-  - 裁判规则：[`scoring/agent_judge/AGENTS.md`](../scoring/agent_judge/AGENTS.md)
+  - 裁判规则集（7 个单职责独立 `AGENTS.md`）：[`scoring/agent_judge/agents/`](../scoring/agent_judge/agents/)
   - 对称多阶段盲评调度器：[`scoring/agent_judge/orchestrator.py`](../scoring/agent_judge/orchestrator.py)
   - 专用订阅号隔离登录、令牌续期回写与防凭证泄漏门禁：[`scoring/agent_judge/codex_sub_helper.py`](../scoring/agent_judge/codex_sub_helper.py)
   - 参评原件交卷锁证生成器：[`scoring/agent_judge/lock_submissions.py`](../scoring/agent_judge/lock_submissions.py)

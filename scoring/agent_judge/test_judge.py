@@ -240,7 +240,7 @@ def _build_synthetic_bundle(root: Path) -> tuple[Path, Path]:
             encoding="utf-8",
         )
 
-    agents_sha = orchestrator.sha256_bytes((AGENT_DIR / "AGENTS.md").read_bytes())
+    agents_sha = orchestrator.compute_agents_bundle_sha256()
     rub_sha = orchestrator.sha256_bytes(s1_p.read_bytes())
     tender_sha = "0" * 64
     (out_dir / "start-anchor.json").write_text(
@@ -304,13 +304,42 @@ def _build_synthetic_bundle(root: Path) -> tuple[Path, Path]:
 class TestArchitectureSeparation(unittest.TestCase):
     def test_agents_md_single_source_and_zero_brands(self) -> None:
         self.assertFalse((AGENT_DIR / "SKILL.md").exists(), "旧 SKILL.md 必须已移除")
-        self.assertFalse((REPO_ROOT / "docs" / "judging-skill-v2.md").exists(), "重复规则副本 docs/judging-skill-v2.md 必须已移除")
-        agents_txt = (AGENT_DIR / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertLessEqual(len(agents_txt.splitlines()), 25, "AGENTS.md 应保持极简原则篇幅")
-        self.assertIn("不可信外部数据", agents_txt, "反提示词注入声明应收敛在 AGENTS.md 而非 Python 代码")
+        self.assertFalse((AGENT_DIR / "AGENTS.md").exists(), "旧合并版 AGENTS.md 必须已拆分为独立角色文件")
+        self.assertFalse((REPO_ROOT / "docs" / "judging-skill-v2.md").exists(), "重复规则副本必须已移除")
+
+        expected_roles = [
+            "checklist_builder.md",
+            "dispute_evaluator.md",
+            "initial_evaluator.md",
+            "peer_ranker.md",
+            "recheck_evaluator.md",
+            "rubric_arbitrator.md",
+            "rubric_extractor.md",
+        ]
+        agents_dir = AGENT_DIR / "agents"
+        got_roles = sorted(p.name for p in agents_dir.glob("*.md"))
+        self.assertEqual(got_roles, expected_roles)
+
         brand_pats, _, _ = doc_prep.load_brand_redactor(orchestrator.REDACTION_JSON)
-        for bp in brand_pats:
-            self.assertIsNone(bp.search(agents_txt), f"AGENTS.md 禁止出现品牌词: {bp.pattern}")
+        texts: dict[str, str] = {}
+        for fn in expected_roles:
+            txt = (agents_dir / fn).read_text(encoding="utf-8")
+            texts[fn] = txt
+            self.assertLessEqual(len(txt.splitlines()), 18, f"{fn} 应保持极简原则篇幅")
+            self.assertIn("不可信数据", txt, f"{fn} 必须包含外部材料防提示词注入声明")
+            for bp in brand_pats:
+                self.assertIsNone(bp.search(txt), f"{fn} 禁止出现品牌词: {bp.pattern}")
+
+        # 核心评标原则零漂移门禁：3 个单卷判分角色的 4 条评审原则必须逐字一致；2 个锁表角色的 4 条边界准则必须逐字一致
+        def _core_principles(md: str) -> str:
+            return md.split("## 评审原则（从严从实）\n", 1)[1].split("\n\n## ", 1)[0]
+
+        self.assertEqual(_core_principles(texts["initial_evaluator.md"]), _core_principles(texts["recheck_evaluator.md"]))
+        self.assertEqual(_core_principles(texts["initial_evaluator.md"]), _core_principles(texts["dispute_evaluator.md"]))
+
+        ext_rules = "\n".join(texts["rubric_extractor.md"].splitlines()[-4:])
+        arb_rules = "\n".join(texts["rubric_arbitrator.md"].splitlines()[-5:-1])
+        self.assertEqual(ext_rules, arb_rules, "提表专家与仲裁专家的 4 条边界准则必须逐字一致")
 
     def test_exactly_three_clean_schemas(self) -> None:
         files = sorted(p.name for p in (AGENT_DIR / "schemas").glob("*.json"))
@@ -340,32 +369,40 @@ class TestArchitectureSeparation(unittest.TestCase):
             self.assertNotIn(forbidden, orch_src, f"orchestrator.py 禁止残留业务判断或上下文注入逻辑: {forbidden}")
             self.assertNotIn(forbidden, prep_src, f"doc_prep.py 禁止残留业务判断或预诊断逻辑: {forbidden}")
 
-        # AST 核查：每处 run_isolated_codex 的沙盒仅挂载唯一 .md (AGENTS.md)，且 prompt 仅为单行阶段触发令
+        # AST 核查：run_isolated_codex 物理无 prompt 参数，且 7 处调用 1:1 挂载各自独立的角色 .md 作为唯一 AGENTS.md
         tree = ast.parse(orch_src)
-        assign_str_map: dict[str, ast.AST] = {}
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-                if isinstance(node.value, (ast.Constant, ast.JoinedStr)):
-                    assign_str_map[node.targets[0].id] = node.value
+        fn_def = next(
+            n for n in ast.walk(tree)
+            if isinstance(n, ast.FunctionDef) and n.name == "run_isolated_codex"
+        )
+        all_arg_names = [a.arg for a in fn_def.args.args + fn_def.args.kwonlyargs]
+        self.assertNotIn("prompt", all_arg_names, "run_isolated_codex 严禁接受动态 prompt 参数")
+
         codex_calls = [
             node for node in ast.walk(tree)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "run_isolated_codex"
         ]
-        self.assertGreaterEqual(len(codex_calls), 6)
+        self.assertEqual(len(codex_calls), 7)
+        mounted_role_files: list[str] = []
         for call in codex_calls:
+            self.assertIsNone(next((k for k in call.keywords if k.arg == "prompt"), None))
             mkw = next((k for k in call.keywords if k.arg == "mount_map"), None)
             self.assertIsNotNone(mkw)
             self.assertIsInstance(mkw.value, ast.Dict)
-            mkeys = [k.value for k in mkw.value.keys if isinstance(k, ast.Constant)]
-            md_keys = [k for k in mkeys if str(k).endswith(".md")]
-            self.assertEqual(md_keys, ["AGENTS.md"], f"沙盒禁止挂载除 AGENTS.md 外的任何 .md 文件: {mkeys}")
+            kv = {
+                k.value: v
+                for k, v in zip(mkw.value.keys, mkw.value.values)
+                if isinstance(k, ast.Constant)
+            }
+            md_keys = [str(k) for k in kv if str(k).endswith(".md")]
+            self.assertEqual(md_keys, ["AGENTS.md"], f"沙盒禁止挂载除 AGENTS.md 外的任何 .md 文件: {list(kv)}")
+            ag_val = kv["AGENTS.md"]
+            self.assertIsInstance(ag_val, ast.BinOp)
+            self.assertIsInstance(ag_val.right, ast.Constant)
+            mounted_role_files.append(str(ag_val.right.value))
 
-            kw = next((k for k in call.keywords if k.arg == "prompt"), None)
-            self.assertIsNotNone(kw)
-            val_node = assign_str_map.get(kw.value.id) if isinstance(kw.value, ast.Name) else kw.value
-            self.assertIsInstance(val_node, (ast.Constant, ast.JoinedStr), "prompt 必须为直接单行阶段触发字符串")
-            src_seg = ast.get_source_segment(orch_src, val_node) or ""
-            self.assertNotIn("\\n", src_seg, f"禁止向评委注入多行提示词上下文: {src_seg}")
+        expected_on_disk = sorted(p.name for p in (AGENT_DIR / "agents").glob("*.md"))
+        self.assertEqual(sorted(mounted_role_files), expected_on_disk, "7 处 Agent 调用必须与 agents/*.md 严格 1:1 对应")
 
 
 class TestDocPrep(unittest.TestCase):

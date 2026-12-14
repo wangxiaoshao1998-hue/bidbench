@@ -5,8 +5,8 @@
 1. 锁表（1A ∥ 1B，结构分歧时 1C 仲裁）；
 2. 单卷物理隔离盲评（5 并发无状态沙盒）；
 3. 跨卷中性复核定分（1 轮清单回查 + 可选排位项双置换）与纯数学算分/近分复核。
-全部评标业务规则唯一位于 `AGENTS.md`（由 Codex 在每个沙盒根目录自动加载，沙盒内严禁出现第二个 .md 文件）；
-Python 仅向 Codex 发送单行阶段路由触发令，零上下文规则注入、零评标业务判断。
+全部评标业务规则按单职责拆分在 `agents/*.md`（7 个独立角色），运行时按当前环节将对应角色文件唯一挂载为沙盒根目录 `/tmp/bb_sandbox_*/AGENTS.md`（由 Codex 原生自动加载，沙盒内严禁出现第二个 .md 文件）；
+`run_isolated_codex` 不接受任何动态 prompt 参数，固定仅发送常量 `"按 AGENTS.md 执行。"`，物理杜绝 Python 上下文注入与业务判断。
 """
 
 from __future__ import annotations
@@ -45,8 +45,9 @@ from scoring.doc_parser import sha256_file  # noqa: E402
 
 AGENT_DIR = Path(__file__).resolve().parent
 SCHEMAS_DIR = AGENT_DIR / "schemas"
-AGENTS_PATH = AGENT_DIR / "AGENTS.md"
+AGENTS_DIR = AGENT_DIR / "agents"
 REDACTION_JSON = REPO_ROOT / "scoring" / "brand_redaction.json"
+CODEX_EXEC_TRIGGER = "按 AGENTS.md 执行。"
 
 DEFAULT_CODEX_TIMEOUT_SEC = int(os.environ.get("BIDBENCH_CODEX_TIMEOUT_SEC", "2700") or "2700")
 ENV_WHITELIST = {
@@ -79,6 +80,16 @@ def round_score_100(val: float) -> float:
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def compute_agents_bundle_sha256(agents_dir: Path = AGENTS_DIR) -> str:
+    md_files = sorted(p for p in agents_dir.glob("*.md") if p.is_file())
+    if not md_files:
+        raise FileNotFoundError(f"未找到任何裁判角色规则文件: {agents_dir}")
+    agg = hashlib.sha256()
+    for p in md_files:
+        agg.update(f"{p.name}:{sha256_file(p)}\n".encode("utf-8"))
+    return agg.hexdigest()
 
 
 def is_no_quote_placeholder(quote: str | None) -> bool:
@@ -260,7 +271,6 @@ def run_isolated_codex(
     reasoning_effort: str,
     mount_map: dict[str, Path],
     inline_files: dict[str, str] | None = None,
-    prompt: str,
     schema_path: Path,
     out_json_path: Path,
     events_log_path: Path,
@@ -295,9 +305,6 @@ def run_isolated_codex(
             md_in_sb = sorted(p.relative_to(sb).as_posix() for p in sb.rglob("*.md"))
             if md_in_sb != ["AGENTS.md"]:
                 raise RuntimeError(f"沙盒内仅允许唯一 AGENTS.md，实际发现: {md_in_sb}")
-            clean_trigger = prompt.strip()
-            if "\n" in clean_trigger or len(clean_trigger) > 160:
-                raise RuntimeError(f"禁止向评委注入多行规则上下文，仅允许单行阶段触发令: {prompt!r}")
 
             tmp_out, tmp_evt, tmp_err = sb / "_out.json", sb / "_events.jsonl", sb / "_stderr.log"
             cmd = [
@@ -311,7 +318,7 @@ def run_isolated_codex(
                 with tmp_evt.open("w", encoding="utf-8") as lf, tmp_err.open("w", encoding="utf-8") as ef:
                     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=lf, stderr=ef, text=True, env=clean_env, start_new_session=True)
                     try:
-                        proc.communicate(input=prompt, timeout=timeout_sec)
+                        proc.communicate(input=CODEX_EXEC_TRIGGER, timeout=timeout_sec)
                     except subprocess.TimeoutExpired as te:
                         try:
                             os.killpg(proc.pid, signal.SIGKILL)
@@ -681,8 +688,6 @@ def lock_case_rubric_symmetric(
             s1_md.write_text(render_locked_rubric_md(rubric), encoding="utf-8")
         return rubric
 
-    prompt_s1 = "执行阶段1（锁评分表）：招标目录 tender/。"
-
     def _valid(r: dict[str, Any]) -> None:
         if not r.get("material_sufficient_for_scoring", True):
             rsn = (r.get("insufficient_material_reason") or "").lower()
@@ -698,8 +703,8 @@ def lock_case_rubric_symmetric(
             return json.loads(out_p.read_text(encoding="utf-8"))
         return run_isolated_codex(
             codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-            mount_map={"AGENTS.md": AGENTS_PATH, "tender": tender_prep_dir},
-            prompt=prompt_s1, schema_path=SCHEMAS_DIR / "rubric.schema.json",
+            mount_map={"AGENTS.md": AGENTS_DIR / "rubric_extractor.md", "tender": tender_prep_dir},
+            schema_path=SCHEMAS_DIR / "rubric.schema.json",
             out_json_path=out_p, events_log_path=logs_dir / f"stage1_draft_{tag}.events.jsonl",
             validator=_valid, timeout_sec=1800,
         )
@@ -718,12 +723,11 @@ def lock_case_rubric_symmetric(
         if rng.random() < 0.5:
             pair = [("草案甲", db, ib), ("草案乙", da, ia)]
         arb_payload = {k: {"arithmetic_warnings": w, "rubric": r} for k, r, w in pair}
-        prompt_1c = "执行阶段1（合并核校两份评分表草案定稿）：招标目录 tender/，草案文件 drafts_to_arbitrate.json。"
         locked = run_isolated_codex(
             codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-            mount_map={"AGENTS.md": AGENTS_PATH, "tender": tender_prep_dir},
+            mount_map={"AGENTS.md": AGENTS_DIR / "rubric_arbitrator.md", "tender": tender_prep_dir},
             inline_files={"drafts_to_arbitrate.json": json.dumps(arb_payload, ensure_ascii=False, indent=2)},
-            prompt=prompt_1c, schema_path=SCHEMAS_DIR / "rubric.schema.json",
+            schema_path=SCHEMAS_DIR / "rubric.schema.json",
             out_json_path=s1_json, events_log_path=logs_dir / "stage1_arbitrate_1C.events.jsonl",
             validator=_valid, timeout_sec=1800,
         )
@@ -880,7 +884,7 @@ def run_pipeline(
             "reasoning_effort": reasoning_effort,
             "auth_channel": auth_channel,
             "tender_sha256": tender_manifest["source_sha256"],
-            "agents_md_sha256": sha256_file(AGENTS_PATH),
+            "agents_md_sha256": compute_agents_bundle_sha256(),
             "locked_rubric_sha256": sha256_file(s1_json),
             "scorable_technical_max_score": tech_max,
         }
@@ -967,7 +971,6 @@ def run_pipeline(
             res = json.loads(out_p.read_text(encoding="utf-8"))
             validate_evaluation_bijection(res, locked_rubric, f"Step2-{aid}")
             return aid, res
-        prompt = f"执行阶段2（单卷初评）：匿名标书 {aid}，锁定评分表 locked_rubric.json，材料目录 tender/、submission/。"
 
         def _val(payload: dict[str, Any]) -> None:
             for it in payload["item_evaluations"]:
@@ -977,8 +980,8 @@ def run_pipeline(
 
         res = run_isolated_codex(
             codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-            mount_map={"AGENTS.md": AGENTS_PATH, "locked_rubric.json": s1_json, "tender": tender_prep, "submission": prep_root / "submissions" / aid},
-            prompt=prompt, schema_path=SCHEMAS_DIR / "bid_eval.schema.json",
+            mount_map={"AGENTS.md": AGENTS_DIR / "initial_evaluator.md", "locked_rubric.json": s1_json, "tender": tender_prep, "submission": prep_root / "submissions" / aid},
+            schema_path=SCHEMAS_DIR / "bid_eval.schema.json",
             out_json_path=out_p, events_log_path=logs_dir / f"stage2_initial_{aid}.events.jsonl", validator=_val,
         )
         res["anon_id"] = aid
@@ -1020,12 +1023,11 @@ def run_pipeline(
             for fd in stage2_results[aid].get("substantive_findings", []):
                 txt = re.sub(r"ANON-\d+", "[匿名标书]", fd["neutral_summary"], flags=re.I)
                 pool_obs.append({"target_id": fd["target_id"], "kind": fd["kind"], "observation": txt})
-        prompt_3a = "执行阶段3（汇总跨卷中性复核清单）：锁定评分表 locked_rubric.json，初评观察 stripped_observations.json，招标目录 tender/。"
         checklist_obj = run_isolated_codex(
             codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-            mount_map={"AGENTS.md": AGENTS_PATH, "locked_rubric.json": s1_json, "tender": tender_prep},
+            mount_map={"AGENTS.md": AGENTS_DIR / "checklist_builder.md", "locked_rubric.json": s1_json, "tender": tender_prep},
             inline_files={"stripped_observations.json": json.dumps(pool_obs, ensure_ascii=False, indent=2)},
-            prompt=prompt_3a, schema_path=SCHEMAS_DIR / "checklist.schema.json",
+            schema_path=SCHEMAS_DIR / "checklist.schema.json",
             out_json_path=s3a_path, events_log_path=logs_dir / "stage3a_build_checklist.events.jsonl", validator=_val_3a,
         )
 
@@ -1040,7 +1042,6 @@ def run_pipeline(
             res = json.loads(out_p.read_text(encoding="utf-8"))
             validate_evaluation_bijection(res, locked_rubric, f"Step3B-{aid}")
             return aid, res
-        prompt = f"执行阶段3（携清单单卷复核定分）：匿名标书 {aid}，锁定评分表 locked_rubric.json，复核清单 neutral_checklist.json，材料目录 tender/、submission/。"
 
         def _val(payload: dict[str, Any]) -> None:
             for it in payload["item_evaluations"]:
@@ -1054,8 +1055,8 @@ def run_pipeline(
 
         res = run_isolated_codex(
             codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-            mount_map={"AGENTS.md": AGENTS_PATH, "locked_rubric.json": s1_json, "neutral_checklist.json": s3a_path, "tender": tender_prep, "submission": prep_root / "submissions" / aid},
-            prompt=prompt, schema_path=SCHEMAS_DIR / "bid_eval.schema.json",
+            mount_map={"AGENTS.md": AGENTS_DIR / "recheck_evaluator.md", "locked_rubric.json": s1_json, "neutral_checklist.json": s3a_path, "tender": tender_prep, "submission": prep_root / "submissions" / aid},
+            schema_path=SCHEMAS_DIR / "bid_eval.schema.json",
             out_json_path=out_p, events_log_path=logs_dir / f"stage3b_recheck_{aid}.events.jsonl", validator=_val,
         )
         res["anon_id"] = aid
@@ -1084,7 +1085,6 @@ def run_pipeline(
             ord_ps = [aid_to_p[a] for a in ord_aids]
             pack = {"peer_items_rubric": peer_items, "submissions": [{"anon_id": pc, "extracted_evidence": ev_by_p[pc]} for pc in ord_ps]}
             exp_pairs = {(pc, it["item_id"]) for pc in ord_ps for it in peer_items}
-            prompt_p = "执行阶段3（横向排位项比对给分）：排位证据包 peer_evidence_pack.json，招标目录 tender/。"
 
             def _val_peer(pl: dict[str, Any], _exp=exp_pairs) -> None:
                 got = {(x["anon_id"], x["item_id"]) for x in pl["item_evaluations"]}
@@ -1098,9 +1098,9 @@ def run_pipeline(
             else:
                 po = run_isolated_codex(
                     codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-                    mount_map={"AGENTS.md": AGENTS_PATH, "tender": tender_prep},
+                    mount_map={"AGENTS.md": AGENTS_DIR / "peer_ranker.md", "tender": tender_prep},
                     inline_files={"peer_evidence_pack.json": json.dumps(pack, ensure_ascii=False, indent=2)},
-                    prompt=prompt_p, schema_path=SCHEMAS_DIR / "bid_eval.schema.json",
+                    schema_path=SCHEMAS_DIR / "bid_eval.schema.json",
                     out_json_path=peer_out_p,
                     events_log_path=logs_dir / f"stage3_peer_{tag}.events.jsonl", validator=_val_peer,
                 )
@@ -1230,8 +1230,6 @@ def run_pipeline(
         for idx_r, oaid in enumerate(inv, 1):
             fcode = f"DISPUTE-{ci+1:02d}-{idx_r:02d}"
             sub_r = {"project_title": locked_rubric["project_title"], "target_items": [it for it in locked_rubric["included_items"] if it["item_id"] in diff_set]}
-            dp_prompt = f"执行阶段3（单卷指定项独立复核）：匿名标书 {fcode}，锁定评分表 locked_rubric.json，复核清单 neutral_checklist.json，待复核项 disputed_items.json，材料目录 tender/、submission/。"
-
             def _val_dp(pl: dict[str, Any], _ds=diff_set, _aid=oaid, _fc=fcode) -> None:
                 got = [x["item_id"] for x in pl["item_evaluations"]]
                 if set(got) != _ds or len(got) != len(_ds):
@@ -1250,9 +1248,9 @@ def run_pipeline(
 
             dp_out = run_isolated_codex(
                 codex_bin=codex_bin, model=model, reasoning_effort=reasoning_effort,
-                mount_map={"AGENTS.md": AGENTS_PATH, "locked_rubric.json": s1_json, "neutral_checklist.json": s3a_path, "tender": tender_prep, "submission": prep_root / "submissions" / oaid},
+                mount_map={"AGENTS.md": AGENTS_DIR / "dispute_evaluator.md", "locked_rubric.json": s1_json, "neutral_checklist.json": s3a_path, "tender": tender_prep, "submission": prep_root / "submissions" / oaid},
                 inline_files={"disputed_items.json": json.dumps(sub_r, ensure_ascii=False, indent=2)},
-                prompt=dp_prompt, schema_path=SCHEMAS_DIR / "bid_eval.schema.json",
+                schema_path=SCHEMAS_DIR / "bid_eval.schema.json",
                 out_json_path=artifacts_dir / f"stage4_rechk_{pair_tag}_{fcode}.json",
                 events_log_path=logs_dir / f"stage4_rechk_{pair_tag}_{fcode}.events.jsonl", validator=_val_dp,
             )
@@ -1338,7 +1336,7 @@ def run_pipeline(
         "judge_model": model,
         "reasoning_effort": reasoning_effort,
         "auth_channel": auth_channel,
-        "agents_md_sha256": sha256_file(AGENTS_PATH),
+        "agents_md_sha256": compute_agents_bundle_sha256(),
         "tender_sha256": tender_manifest["source_sha256"],
         "locked_rubric_sha256": sha256_file(s1_json),
         "blind_key_commitment_sha256": blind_key["commitment_sha256"],

@@ -29,7 +29,7 @@
           "reasoning"
         ],
         "properties": {
-          "anon_id": { "type": "string" },
+          "anon_id": { "type": "string", "description": "横向排位阶段填 peer_evidence_pack.json 中的参评代号；单卷评审阶段填 CURRENT" },
           "item_id": { "type": "string" },
           "item_name": { "type": "string" },
           "max_score": { "type": "number" },

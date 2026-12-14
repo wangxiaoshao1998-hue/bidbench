@@ -237,7 +237,7 @@ jobs:
               "existing_submission_filenames": [],
               "raw_exports_manifest_sha256": raw_exports_manifest_sha256,
               "prelock_submission_digests": prelock_submission_digests,
-              "agents_md_sha256": hashlib.sha256(Path("scoring/agent_judge/AGENTS.md").read_bytes()).hexdigest(),
+              "agents_md_sha256": __import__("scoring.agent_judge.orchestrator", fromlist=["compute_agents_bundle_sha256"]).compute_agents_bundle_sha256(),
               "orchestrator_sha256": hashlib.sha256(Path("scoring/agent_judge/orchestrator.py").read_bytes()).hexdigest(),
               "tender_bundle_sha256": combined_tender_sha,
               "tender_inputs_sha256": input_files,
