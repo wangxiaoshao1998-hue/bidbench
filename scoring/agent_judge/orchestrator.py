@@ -1064,7 +1064,7 @@ def lock_case_rubric_symmetric(
             out_json_path=out_p,
             events_log_path=logs_dir / f"stage1_draft_{tag}.events.jsonl",
             validator=_assert_rubric_valid,
-            timeout_sec=900,
+            timeout_sec=1800,
         )
 
     print(f"[Stage 1A ∥ 1B] 正在双盲平行提取本题评分表 (model={model}, effort={reasoning_effort}) ...")
@@ -1110,7 +1110,7 @@ def lock_case_rubric_symmetric(
             out_json_path=s1_json_path,
             events_log_path=logs_dir / "stage1_arbitrate_1C.events.jsonl",
             validator=_assert_rubric_valid,
-            timeout_sec=900,
+            timeout_sec=1800,
         )
 
     final_issues = validate_rubric_arithmetic(locked)
