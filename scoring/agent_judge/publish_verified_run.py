@@ -110,7 +110,7 @@ def publish_run(
             if src.exists():
                 shutil.copy2(src, halted_dir / fname)
         scrub_check_directory(halted_dir)
-        print("[PUBLISH HALTED] 已归档第五.2条材料不足熔断记录至 judge_v2_halted（不建 judge_v2_official、不触碰正式排行榜）。")
+        print("[PUBLISH HALTED] 已归档材料不足熔断记录至 judge_v2_halted（不建 judge_v2_official、不触碰正式排行榜）。")
         return
 
     if archive_dir.exists():

@@ -707,7 +707,7 @@ def validate_evaluation_bijection(
 
 
 def compute_item_weighted_total(item_evals: list[dict[str, Any]], locked_rubric: dict[str, Any]) -> tuple[float, float]:
-    """严格执行第五.1条：支持 direct_sum 与 weighted_formula；对页面读取失败（unverifiable_page_read_error）不作漏答扣分。"""
+    """确定性加权/直加算分：支持 direct_sum 与 weighted_formula；对页面读取失败（unverifiable_page_read_error）不作漏答扣分。"""
     rubric_map = {it["item_id"]: it for it in locked_rubric["included_items"]}
     is_weighted = locked_rubric["aggregation_rule"] == "weighted_formula"
 
@@ -718,7 +718,7 @@ def compute_item_weighted_total(item_evals: list[dict[str, Any]], locked_rubric:
         w = float(r_item.get("item_weight", 1.0)) if is_weighted else 1.0
         item_max_contrib = float(r_item["max_score"]) * w
         if row.get("evaluation_status") == "unverifiable_page_read_error" and row["score"] is None:
-            # 第三.3条：页面读取失败记为“无法核验”，不得据此认定投标人漏答（从有效可核分母剔除，避免当 0 分扣光）
+            # SKILL.md 第三.2 条：页面读取失败记为“无法核验”，不得据此认定投标人漏答（从有效可核分母剔除，避免当 0 分扣光）
             continue
         sc = float(row["score"] or 0.0)
         earned += sc * w
@@ -857,7 +857,7 @@ def compute_pair_swing_amplitude_100(
     *,
     common_denom: float | None = None,
 ) -> float:
-    """按第五.5条计算相邻两簇在初评(Stage 2)与复核定分(Stage 3)间实际发生过分值变动的非排位条款最大观测波动幅度之和（折算百分制）。
+    """计算相邻两簇在初评(Stage 2)与复核定分(Stage 3)间实际发生过分值变动的非排位条款最大观测波动幅度之和（折算百分制）。
     当传入同场对称公共分母 `common_denom` 时，严格按公共分母折算以与正式得分分母保持一致。
     """
     tech_max = float(locked_rubric.get("scorable_technical_max_score") or 0.0)
@@ -1031,10 +1031,12 @@ def lock_case_rubric_symmetric(
         return rubric
 
     base_s1_prompt = (
-        "请严格按 `SKILL.md` 第一、二节，读取 `tender/`（含逐页文本 `tender/tender_pages.md` 与原版页图 `tender/pages/*.jpg`），提取并锁定本题评分表 JSON：\n"
-        "1. 若招标材料缺失评分标准无法计算技术总分，将 `material_sufficient_for_scoring` 设为 `false` 并填写原因；\n"
-        "2. `aggregation_rule` 为 `direct_sum` 时各项 `item_weight` 填 `1.0`；`weighted_formula` 时填写对应权重系数，确保 `sum(max_score * item_weight) == scorable_technical_max_score`，并填写本场最小非零档位差/扣分步长 `min_nonzero_tier_step`；\n"
-        "3. `disqualification_rules` 中形式签章/外部原件/报价资格类条款将 `included_in_eval` 设为 `false`，技术实质内容类设为 `true`。"
+        "请严格按 `SKILL.md` 第一、二节执行赛前锁表并输出 JSON。\n"
+        "沙盒输入：`SKILL.md`、`tender/`（`tender/tender_pages.md` 与原版页图 `tender/pages/*.jpg`）。\n"
+        "JSON 字段格式说明：\n"
+        "1. 若招标材料缺失评分标准无法计算技术总分，将 `material_sufficient_for_scoring` 设为 `false` 并填写 `insufficient_material_reason`；\n"
+        "2. `aggregation_rule` 为 `direct_sum` 时各项 `item_weight` 填 `1.0`，`weighted_formula` 时填权重系数，满足 `sum(max_score * item_weight) == scorable_technical_max_score`，并填写 `min_nonzero_tier_step`；\n"
+        "3. 按 `SKILL.md` 第二.1 与第二.3 条填写 `disqualification_rules[].included_in_eval`（纳入本场核查填 `true`，排除项填 `false`）。"
     )
 
     def _assert_rubric_valid(r: dict[str, Any]) -> None:
@@ -1090,8 +1092,9 @@ def lock_case_rubric_symmetric(
             pair[1][0]: {"arithmetic_warnings": pair[1][2], "rubric": pair[1][1]},
         }
         arb_prompt = (
-            "请严格对照 `SKILL.md` 第一、二节与 `tender/` 原件，对 `drafts_to_arbitrate.json` 中的两份匿名评分表草案（`草案甲` 与 `草案乙`）交叉核对仲裁，"
-            "输出最终锁定评分表 JSON（确保 `sum(max_score * item_weight) == scorable_technical_max_score`）。"
+            "请严格按 `SKILL.md` 第一、二节对两份匿名评分表草案仲裁并输出最终锁定评分表 JSON。\n"
+            "沙盒输入：`SKILL.md`、`tender/`、`drafts_to_arbitrate.json`（含 `草案甲` 与 `草案乙`）。\n"
+            "JSON 字段格式说明：输出完整评分表结构，并满足 `sum(max_score * item_weight) == scorable_technical_max_score`。"
         )
         locked = run_isolated_codex(
             codex_bin=codex_bin,
@@ -1203,7 +1206,7 @@ def run_pipeline(
 
     if not locked_rubric.get("material_sufficient_for_scoring", True):
         msg = f"本题材料不足以计算技术总分：{locked_rubric.get('insufficient_material_reason')}"
-        print(f"[HALT · 第五.2条] {msg}")
+        print(f"[HALT · 材料不足熔断] {msg}")
         halt_summary = {
             "schema": "bidbench.agent_judge.v2.halted",
             "case_id": case_cfg["case_id"],
@@ -1212,7 +1215,7 @@ def run_pipeline(
         }
         (out_dir / "final_summary.json").write_text(json.dumps(halt_summary, ensure_ascii=False, indent=2), encoding="utf-8")
         if lock_rubric_only:
-            raise RuntimeError(f"[抽题验件熔断 · 第五.2条] {msg}（请按抽题协议记录跳过原因并顺位抽取下一题）")
+            raise RuntimeError(f"[抽题验件熔断 · 材料不足] {msg}（请按抽题协议记录跳过原因并顺位抽取下一题）")
         return halt_summary
 
     tech_max = float(locked_rubric["scorable_technical_max_score"])
@@ -1388,12 +1391,12 @@ def run_pipeline(
 
         prompt = (
             ANTI_INJECTION_GUARD
-            + f"请严格按 `SKILL.md` 第一、三节，对当前匿名标书 `{aid}` 执行单卷独立严审并输出 JSON。\n"
-            "沙盒输入：`SKILL.md`、`locked_rubric.md`、`locked_rubric.json`、`tender/`（招标文件全文与原版页图）、`submission/`（`submission_pages.md`、`submission_structured.md`、原版页图 `pages/*.jpg` 及图表 `media/`）。\n"
+            + f"请严格按 `SKILL.md` 第一、三节对匿名标书 `{aid}` 执行单卷初评并输出 JSON。\n"
+            "沙盒输入：`SKILL.md`、`locked_rubric.md`、`locked_rubric.json`、`tender/`、`submission/`（`submission_pages.md`、`submission_structured.md`、原版页图 `pages/*.jpg`、图表 `media/`、`media_index.json`、`toc_diagnostics.json`）。\n"
             "JSON 字段格式说明：\n"
-            "1. `item_evaluations` 与 `included_items` 1:1 对应；正常判分项 `evaluation_status` 填 `scored`，`requires_peer_comparison=true` 项填 `pending_peer_comparison`（`score` 填 `null`），关键页图损坏无法读取填 `unverifiable_page_read_error`（`score` 填 `null`）；\n"
+            "1. `item_evaluations` 与 `included_items` 1:1 对应，`disqualification_checks` 与 `included_in_eval=true` 的否决项 1:1 对应；`evaluation_status` 按需填 `scored` / `pending_peer_comparison`（`score` 填 `null`） / `unverifiable_page_read_error`（`score` 填 `null`）；\n"
             "2. `verbatim_quote` 与 `evidence_quote` 须从 `submission/` 原文逐字连续摘录（跨句省略仅用 `……`，程序将执行原文片段匹配）；\n"
-            "3. `substantive_findings_for_cross_audit` 仅填入足以影响档位归属或触发否决的高价值实质问题或亮点（不含盲号与分数的客观现象描述）。"
+            "3. 按 `SKILL.md` 第四.1 条填写 `substantive_findings_for_cross_audit`（不得含盲号与分数字样）。"
         )
         sub_dir_aid = prep_root / "submissions" / aid
         sub_corpus_norm = normalize_for_quote_match(
@@ -1509,10 +1512,9 @@ def run_pipeline(
                     }
                 )
         s3a_prompt = (
-            "请严格按 `SKILL.md` 第四.1 条，读取 `locked_rubric.md`、`locked_rubric.json` 与 `stripped_observations.json`，"
-            "去重提炼不超过 15 条跨卷高价值中性核查清单 JSON：\n"
-            "1. `related_item_or_rule_id` 须精确填写 `locked_rubric.json` 中的原始 `item_id` 或 `rule_id`；\n"
-            "2. `neutral_question` 不得包含任何盲号、分值或预设结论，`scoring_impact_rule` 严格对齐 `locked_rubric.json` 锁定口径。"
+            "请严格按 `SKILL.md` 第四.1 条生成中性核查清单 JSON。\n"
+            "沙盒输入：`SKILL.md`、`locked_rubric.md`、`locked_rubric.json`、`stripped_observations.json`、`tender/`。\n"
+            "JSON 字段格式说明：`checklist_items` 不超过 15 条；`related_item_or_rule_id` 须精确匹配 `locked_rubric.json` 中的原始 `item_id` 或 `rule_id`；`neutral_question` 不得含盲号与分数字样。"
         )
         checklist_obj = run_isolated_codex(
             codex_bin=codex_bin,
@@ -1570,9 +1572,9 @@ def run_pipeline(
 
         prompt = (
             ANTI_INJECTION_GUARD
-            + f"请严格按 `SKILL.md` 第一、三、四节，对当前匿名标书 `{aid}` 逐条回查 `neutral_checklist.json` 并输出完整复核定档 JSON。\n"
-            "沙盒输入：`SKILL.md`、`locked_rubric.md`、`locked_rubric.json`、`neutral_checklist.json`、`tender/` 与 `submission/`。\n"
-            "JSON 字段格式说明：`audit_results` 与 `neutral_checklist.json` 1:1 对应（不适用项设 `applicable=false`），`final_item_evaluations` 与 `included_items` 1:1 对应，所有引文须从 `submission/` 原文逐字连续摘录（跨句省略仅用 `……`）。"
+            + f"请严格按 `SKILL.md` 第一、三、四节对匿名标书 `{aid}` 执行清单回查与复核定档并输出 JSON。\n"
+            "沙盒输入：`SKILL.md`、`locked_rubric.md`、`locked_rubric.json`、`neutral_checklist.json`、`tender/`、`submission/`。\n"
+            "JSON 字段格式说明：`audit_results` 与 `neutral_checklist.json` 1:1 对应（不适用项设 `applicable=false`），`final_item_evaluations` 与 `included_items` 1:1 对应，`final_disqualification_checks` 与 `included_in_eval=true` 的否决项 1:1 对应；所有引文须从 `submission/` 原文逐字连续摘录（跨句省略仅用 `……`）。"
         )
         sub_dir_aid = prep_root / "submissions" / aid
         sub_corpus_norm = normalize_for_quote_match(
@@ -1665,7 +1667,7 @@ def run_pipeline(
 
         # 收集需要回 250 页完整中性原卷执行第 3 审裁决的工单：
         # (a) 否决项在 Stage 2 (Vote 1) 与 Stage 3B (Vote 2) 之间出现状态不一致（如一票 triggered、一票 not_triggered），全员对称触发第 3 票按 2/3 多数决！
-        # (b) 计分项或否决项在 `K1~KN` 正交双置换同尺探针（Perm-A 与 Perm-B 交集）中被一致标记存在“同质异档/尺度倒挂/载体不对称”！
+        # (b) 计分项或否决项在 `K1~KN` 正交双置换同尺探针（Perm-A 与 Perm-B 交集）中被一致标记存在尺度倒挂！
         item_tickets_by_aid: dict[str, dict[str, list[str]]] = {aid: {} for aid in anon_ids}
         dq_tickets_by_aid: dict[str, dict[str, list[str]]] = {aid: {} for aid in anon_ids}
 
@@ -1679,10 +1681,10 @@ def run_pipeline(
                 st3 = s3_map.get(rid, {}).get("status", "not_triggered")
                 if st2 != st3:
                     dq_tickets_by_aid[aid].setdefault(rid, []).append(
-                        f"前两轮独立单卷核查对否决条款 `{rid}` 结论出现 1:1 分歧（一轮 `{st2}`，一轮 `{st3}`），请回到完整标书原卷做第 3 审独立核实。"
+                        f"前两轮独立核查对否决条款 `{rid}` 结论存在分歧，请按 `SKILL.md` 回完整原卷做第 3 审独立核实。"
                     )
 
-        # (2) 单条款临时盲卡 `K1~KN` 无不动点正交双置换同尺探针（严禁直接改分，仅检测同质异档/载体不对称）
+        # (2) 单条款临时盲卡 `K1~KN` 无不动点正交双置换同尺探针（严禁直接改分，仅检测尺度倒挂）
         if len(anon_ids) >= 2:
             print("[Stage 3C] 正在对分值/否决存在跨卷差异的条款执行 `K1~K5` 正交双置换同尺探针（只提异议、不脱离原卷改分）...")
             clauses_to_probe: list[tuple[str, str, dict[str, Any]]] = []
@@ -1782,9 +1784,9 @@ def run_pipeline(
                         "cards": [cards_by_k[k] for k in ord_k],
                     }
                     probe_prompt = (
-                        f"请严格按 `SKILL.md` 第一、四.2 条，对照 `clause_cards.json` 中锁定的单一条款 `{cid}` 及 `card_pages/` 附页原图，"
-                        "核查各临时盲卡是否存在尺度倒挂（满足相同条件却判不同档位/否决状态，或实质缺口更重反而得分更高）。\n"
-                        "若发现须回完整原卷复核的盲卡，在 `scale_inconsistency_flags` 中填入 `flagged_card_id` 及不提及任何其他卡的中性核查问题 `neutral_recheck_question_for_full_doc`；若尺度一致，输出空数组 `[]`。"
+                        f"请严格按 `SKILL.md` 第一、四.2 条对单一条款 `{cid}` 执行同尺核对并输出 JSON。\n"
+                        "沙盒输入：`SKILL.md`、`clause_cards.json`、`card_pages/`。\n"
+                        "JSON 字段格式说明：需回原卷复核的盲卡填入 `scale_inconsistency_flags`（`neutral_recheck_question_for_full_doc` 不得提及任何盲卡号）；无需复核时输出空数组 `[]`。"
                     )
                     safe_cid = re.sub(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+", "_", cid)
                     p_out = run_isolated_codex(
@@ -1848,10 +1850,9 @@ def run_pipeline(
                 }
                 r_prompt = (
                     ANTI_INJECTION_GUARD
-                    + "请严格依据 `SKILL.md`、`tender/`、`neutral_checklist.json` 与 `target_clauses_to_resolve.json`，"
-                    "在当前完整 250 页标书原卷 `submission/`（含全文、全部表格与原版渲染页图像）中对所列目标条款做独立深度核实：\n"
-                    "1. 仅输出 `target_items` 所列计分项（若为空则输出空数组 `[]`）与 `target_disqualification_rules` 所列否决项（若为空则输出空数组 `[]`）；\n"
-                    "2. 所有引文必须逐字连续摘自 `submission/` 原文（跨段仅许用 `……`）。"
+                    + "请严格按 `SKILL.md` 第一、三、四节对所列目标条款回完整原卷独立核实并输出 JSON。\n"
+                    "沙盒输入：`SKILL.md`、`tender/`、`neutral_checklist.json`、`target_clauses_to_resolve.json`、`submission/`。\n"
+                    "JSON 字段格式说明：仅输出 `target_items` 所列计分项与 `target_disqualification_rules` 所列否决项（为空则输出 `[]`）；所有引文须从 `submission/` 原文逐字连续摘录（跨句省略仅用 `……`）。"
                 )
                 sub_dir_aid = prep_root / "submissions" / aid
                 sub_corpus_norm = normalize_for_quote_match(
@@ -1986,8 +1987,9 @@ def run_pipeline(
                     "submissions": [{"anon_id": pc, "extracted_evidence": pure_ev_by_p[pc]} for pc in ord_p_codes],
                 }
                 p3c = (
-                    "请严格按 `SKILL.md` 第一、二.4、三节、`tender/` 与 `peer_evidence_pack.json` 中的锁定原条款，"
-                    "仅依据各匿名方案已核实的纯证据进行横向比较判档给分。"
+                    "请严格按 `SKILL.md` 第一、二.4、三节执行横向排位比较并输出 JSON。\n"
+                    "沙盒输入：`SKILL.md`、`tender/`、`peer_evidence_pack.json`。\n"
+                    "JSON 字段格式说明：`item_evaluations` 须精确覆盖 `peer_evidence_pack.json` 中全部 `(anon_id, item_id)` 组合并给出有效分值。"
                 )
                 expected_peer_pairs = {(pc, p["item_id"]) for pc in ord_p_codes for p in peer_items}
 
@@ -2220,7 +2222,7 @@ def run_pipeline(
             computed_totals[m_aid]["rank"] = running_pos
         running_pos += len(members)
 
-    # 第五.5条：在统一的 100 分制尺度上检查相邻簇分差 <= max(2.0, min_nonzero_tier_step / tech_max * 100)，非传递标记“胜负未定”
+    # 临界近分争议复核：在统一的 100 分制尺度上检查相邻簇分差 <= max(2.0, min_nonzero_tier_step / tech_max * 100)，非传递标记“胜负未定”
     dispute_records: list[dict[str, Any]] = []
     min_step = float(locked_rubric.get("min_nonzero_tier_step", 0.5) or 0.5)
     min_step_100 = round((min_step / tech_max * 100.0) if tech_max > 0 else 2.0, 2)
@@ -2267,8 +2269,9 @@ def run_pipeline(
                     }
                     dp_prompt = (
                         ANTI_INJECTION_GUARD
-                        + f"请严格按 `SKILL.md` 第一、三、四节与 `neutral_checklist.json`，对匿名标书 `{fresh_code}` "
-                        "就 `disputed_items.json` 所列争议评分项独立重新核查判档，输出逐字连续原文证据（跨句省略仅用 `……`）与得分 JSON。"
+                        + f"请严格按 `SKILL.md` 第一、三、四节对匿名标书 `{fresh_code}` 执行争议项独立复核并输出 JSON。\n"
+                        "沙盒输入：`SKILL.md`、`tender/`、`neutral_checklist.json`、`disputed_items.json`、`submission/`。\n"
+                        "JSON 字段格式说明：仅输出 `disputed_items.json` 中 `target_items` 所列计分项（`disqualification_checks` 输出 `[]`）；所有引文须从 `submission/` 原文逐字连续摘录（跨句省略仅用 `……`）。"
                     )
 
                     orig_sub_d = prep_root / "submissions" / orig_aid

@@ -23,8 +23,7 @@
             "type": "string",
             "enum": [
               "same_quality_different_tier",
-              "worse_gap_higher_score",
-              "carrier_form_asymmetry"
+              "worse_gap_higher_score"
             ]
           },
           "neutral_recheck_question_for_full_doc": { "type": "string" }

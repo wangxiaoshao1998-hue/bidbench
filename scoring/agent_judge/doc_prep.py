@@ -1607,12 +1607,6 @@ def prepare_anonymous_submission(
     toc_diag["orig_docx_has_saved_page_breaks"] = lrpb_count > 0
     toc_diag["detected_toc_end_page"] = toc_end_page
     toc_diag["rendered_total_pages"] = rendered_pages
-    toc_diag["pagination_alignment_note"] = (
-        "注意：参评软件导出的原始 .docx 未保存 Microsoft Word 固有分页符（lastRenderedPageBreak=0），"
-        f"当前 PDF 页码由无头排版引擎（{pdf_engine}）按开源中文字体实时排版生成。"
-        "若目录声称页码与当前渲染页码呈同方向单调比例缩放（无顺序倒挂、无缺章断链），属于跨排版引擎/字体行距差异导致的统一重分页偏移，严禁据此误判为投标人目录索引指错；"
-        "仅当出现目录未更新无页码、未定义书签报错、章节顺序倒挂跳跃、或按标题检索全书确实缺失对应章节内容时，方认定为查阅问题或漏答。"
-    )
     toc_diag["matched_toc_entries_count"] = matched_toc_count
     toc_diag["median_rendered_to_claimed_page_ratio"] = round(statistics.median(ratios), 3) if ratios else None
     toc_diag["non_monotonic_page_order_inversions"] = non_monotonic_jumps[:30]

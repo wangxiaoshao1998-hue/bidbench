@@ -91,7 +91,7 @@ def verify_bundle(
             sys.exit(1)
 
     if summary.get("schema") == "bidbench.agent_judge.v2.halted":
-        print(f"[HALTED CASE VERIFIED] 材料不足以计算总分，已按第五.2条熔断: {summary.get('reason')}")
+        print(f"[HALTED CASE VERIFIED] 材料不足以计算总分，已按规则熔断: {summary.get('reason')}")
         return
 
     brand_pats, _, _ = load_brand_redactor(REPO_ROOT / "scoring" / "brand_redaction.json")
