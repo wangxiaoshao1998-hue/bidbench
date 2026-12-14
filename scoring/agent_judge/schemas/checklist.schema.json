@@ -18,9 +18,9 @@
         ],
         "properties": {
           "check_id": { "type": "string" },
-          "related_item_or_rule_id": { "type": "string" },
+          "related_item_or_rule_id": { "type": "string", "description": "精确对应 locked_rubric.json 中的 item_id 或 rule_id" },
           "related_clause_name": { "type": "string" },
-          "neutral_question": { "type": "string" },
+          "neutral_question": { "type": "string", "description": "不含盲号与具体得分字样的中性核查问题" },
           "scoring_impact_rule": { "type": "string" }
         }
       }

@@ -45,14 +45,14 @@
               "additionalProperties": false,
               "required": ["verbatim_quote", "location"],
               "properties": {
-                "verbatim_quote": { "type": "string" },
+                "verbatim_quote": { "type": "string", "description": "参评文稿逐字连续摘录（跨句省略仅用 ……）" },
                 "location": { "type": "string" }
               }
             }
           },
           "search_scope_note": { "type": "string" },
           "tier_applied": { "type": "string" },
-          "score": { "type": ["number", "null"] },
+          "score": { "type": ["number", "null"], "description": "scored 填数值；pending_peer_comparison 或 unverifiable_page_read_error 填 null" },
           "reasoning": { "type": "string" }
         }
       }
@@ -66,7 +66,7 @@
         "properties": {
           "rule_id": { "type": "string" },
           "status": { "type": "string", "enum": ["not_triggered", "triggered", "unverifiable"] },
-          "evidence_quote": { "type": "string" },
+          "evidence_quote": { "type": "string", "description": "参评文稿逐字连续摘录（跨句省略仅用 ……；确无原文填未提及）" },
           "location": { "type": "string" },
           "explanation": { "type": "string" }
         }
@@ -74,6 +74,7 @@
     },
     "audit_results": {
       "type": "array",
+      "description": "携清单复核阶段与 neutral_checklist.json 1:1 对应；其他阶段填 []",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -90,6 +91,7 @@
     },
     "substantive_findings": {
       "type": "array",
+      "description": "单卷初评阶段提炼供跨卷核对的中性发现（不含盲号与得分）；其他阶段填 []",
       "items": {
         "type": "object",
         "additionalProperties": false,

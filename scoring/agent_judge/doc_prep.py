@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """纯物理文档预处理模块（零评标业务判断）：
-1. 解包并分页渲染招标材料（tender_pages.md + pages/*.jpg）；
+1. 解包并分页渲染招标材料（tender_pages.txt + pages/*.jpg）；
 2. 对参评 .docx 物理剥离前置平台免责页、隐藏/微缩/白底近白字、品牌词水印与图片元数据；
-3. 经 LibreOffice 无头排版生成固定页码 PDF、高清页图与结构化文本，校验 CJK 字体完整度。
+3. 经 LibreOffice 无头排版生成固定页码 PDF、高清页图与纯文本，校验 CJK 字体完整度。
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ import json
 import os
 import re
 import shutil
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -572,12 +571,9 @@ def assert_pdf_cjk_render_integrity(struct_text: str, pages_md_text: str, label:
     }
 
 
-def _extract_media_and_toc(scrubbed_docx: Path, media_dir: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _extract_media(scrubbed_docx: Path, media_dir: Path) -> list[dict[str, Any]]:
     media_dir.mkdir(parents=True, exist_ok=True)
     media_records: list[dict[str, Any]] = []
-    toc_entries: list[dict[str, Any]] = []
-    actual_headings: list[dict[str, Any]] = []
-    toc_warnings: list[str] = []
 
     with zipfile.ZipFile(scrubbed_docx, "r") as zf:
         rels: dict[str, str] = {}
@@ -588,50 +584,14 @@ def _extract_media_and_toc(scrubbed_docx: Path, media_dir: Path) -> tuple[list[d
                     clean = urllib.parse.unquote(tgt.replace("\\", "/")).lstrip("/")
                     rels[rid] = os.path.normpath(clean if clean.startswith("word/") else f"word/{clean}").replace("\\", "/")
 
-        heading_styles: dict[str, int] = {}
-        if "word/styles.xml" in zf.namelist():
-            for st in ET.fromstring(zf.read("word/styles.xml")).findall(f"{W_NS}style"):
-                sid = st.get(f"{W_NS}styleId")
-                nm_el = st.find(f"{W_NS}name")
-                nm = (nm_el.get(f"{W_NS}val") if nm_el is not None else "") or ""
-                m = re.search(r"(?:heading|标题)\s*(\d+)", nm, re.I)
-                if sid and m:
-                    heading_styles[sid] = min(int(m.group(1)), 6)
-
-        doc_bytes = zf.read("word/document.xml")
-        raw_xml = doc_bytes.decode("utf-8", errors="ignore")
-        if "错误！未定义书签" in raw_xml or "Error! Bookmark not defined" in raw_xml:
-            toc_warnings.append("bookmark_not_defined")
-        has_toc_field = "TOC " in raw_xml
-
-        droot = ET.fromstring(doc_bytes)
+        droot = ET.fromstring(zf.read("word/document.xml"))
         exported: dict[str, str] = {}
         img_cnt = 0
         last_txt = ""
-        for p_idx, p_el in enumerate(droot.iter(f"{W_NS}p"), 1):
+        for p_el in droot.iter(f"{W_NS}p"):
             txt = "".join(t.text or "" for t in p_el.iter(f"{W_NS}t")).strip()
             if txt:
                 last_txt = txt
-            ppr = p_el.find(f"{W_NS}pPr")
-            pstyle = ""
-            hlvl: int | None = None
-            if ppr is not None:
-                pst = ppr.find(f"{W_NS}pStyle")
-                if pst is not None:
-                    pstyle = pst.get(f"{W_NS}val") or ""
-                    hlvl = heading_styles.get(pstyle)
-            is_toc = bool(re.match(r"^toc\s*\d*", pstyle, re.I) or "目录" in pstyle)
-            m_toc = re.match(r"^(.+?)(?:[\t\.·…]{2,}|\t|\s{2,})\s*(\d+)\s*$", txt)
-            if (is_toc or (p_idx <= 450 and m_toc and not hlvl)) and txt:
-                toc_entries.append(
-                    {
-                        "claimed_title": m_toc.group(1).strip() if m_toc else txt,
-                        "claimed_page": int(m_toc.group(2)) if m_toc else None,
-                    }
-                )
-            elif hlvl and txt:
-                actual_headings.append({"level": hlvl, "title": txt})
-
             for node in p_el.iter():
                 rid = node.get(f"{R_NS}embed") if node.tag == f"{A_NS}blip" else (
                     node.get(f"{R_NS}id") if node.tag == f"{V_NS}imagedata" else None
@@ -645,19 +605,11 @@ def _extract_media_and_toc(scrubbed_docx: Path, media_dir: Path) -> tuple[list[d
                 ext = Path(zp).suffix.lower()
                 norm_ext = ".jpg" if ext in {".jpg", ".jpeg"} else ".png"
                 fname = f"IMG_{img_cnt:03d}{norm_ext}"
-                out_p = media_dir / fname
-                out_p.write_bytes(_reencode_clean_image_bytes(zf.read(zp), norm_ext))
+                (media_dir / fname).write_bytes(_reencode_clean_image_bytes(zf.read(zp), norm_ext))
                 exported[zp] = f"media/{fname}"
                 media_records.append({"image_id": f"IMG_{img_cnt:03d}", "file": f"media/{fname}", "context_before": last_txt[:140]})
 
-    return media_records, {
-        "has_word_toc_field": has_toc_field,
-        "toc_warnings": toc_warnings,
-        "toc_entry_count": len(toc_entries),
-        "toc_entries": toc_entries,
-        "actual_heading_count": len(actual_headings),
-        "actual_headings": actual_headings,
-    }
+    return media_records
 
 
 def prepare_tender_bundle(input_dir: Path, out_dir: Path) -> dict[str, Any]:
@@ -715,24 +667,24 @@ def prepare_tender_bundle(input_dir: Path, out_dir: Path) -> dict[str, Any]:
                 rendered_meta.append({"doc_index": idx, "name": rel_name, "page_count": 1, "page_prefix": None})
                 total_pages += 1
                 continue
-        part_md = out_dir / f"_part_{idx:02d}.md"
+        part_txt = out_dir / f"_part_{idx:02d}.txt"
         safe_name = rel_name.replace("[", "【").replace("]", "】")
         lbl = f"招标文件《{safe_name}》" if len(doc_files) > 1 else "招标文件"
-        pg_cnt = render_pdf_to_pages_and_md(tmp_pdf, pages_dir, part_md, lbl, page_file_prefix=prefix)
-        sections.append(f"# === 招标材料 {idx}/{len(doc_files)}：{rel_name}（共 {pg_cnt} 页，页图前缀 `{prefix}XXX.jpg`）===\n\n{part_md.read_text(encoding='utf-8')}")
-        part_md.unlink(missing_ok=True)
+        pg_cnt = render_pdf_to_pages_and_md(tmp_pdf, pages_dir, part_txt, lbl, page_file_prefix=prefix)
+        sections.append(f"# === 招标材料 {idx}/{len(doc_files)}：{rel_name}（共 {pg_cnt} 页，页图前缀 `{prefix}XXX.jpg`）===\n\n{part_txt.read_text(encoding='utf-8')}")
+        part_txt.unlink(missing_ok=True)
         tmp_pdf.unlink(missing_ok=True)
         rendered_meta.append({"doc_index": idx, "name": rel_name, "page_count": pg_cnt, "page_prefix": prefix})
         total_pages += pg_cnt
 
     shutil.rmtree(unpack_dir, ignore_errors=True)
-    (out_dir / "tender_pages.md").write_text("\n\n".join(sections), encoding="utf-8")
+    (out_dir / "tender_pages.txt").write_text("\n\n".join(sections), encoding="utf-8")
     manifest = {
         "source_files": source_hashes,
         "source_sha256": combined_sha,
         "rendered_documents": rendered_meta,
         "rendered_page_count": total_pages,
-        "tender_pages_md": "tender_pages.md",
+        "tender_pages_txt": "tender_pages.txt",
         "rendered_pages_dir": "pages",
     }
     (out_dir / "tender_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -746,30 +698,30 @@ def prepare_anonymous_submission(src_docx: Path, redaction_json: Path, out_dir: 
     ph_pats, ph_repl = _load_placeholder_redactor(redaction_json)
 
     pages_dir = out_dir / "pages"
-    pages_md_path = out_dir / "submission_pages.md"
+    pages_txt_path = out_dir / "submission_pages.txt"
     media_dir = out_dir / "media"
 
     with tempfile.TemporaryDirectory(prefix="bb_doc_") as td:
         wroot = Path(td)
         scrubbed_docx = wroot / "submission.docx"
-        xml_hits, lrpb_cnt = create_scrubbed_docx(src_docx, scrubbed_docx, brand_pats, disc_pats, repl, ph_pats, ph_repl)
+        xml_hits, _ = create_scrubbed_docx(src_docx, scrubbed_docx, brand_pats, disc_pats, repl, ph_pats, ph_repl)
         scrubbed_sha = sha256_file(scrubbed_docx)
 
         parsed = parse_docx(scrubbed_docx)
         clean_struct, extra_hits = scrub_text(parsed["text"], brand_pats, disc_pats, repl, ph_pats, ph_repl)
-        (out_dir / "submission_structured.md").write_text(clean_struct, encoding="utf-8")
+        (out_dir / "submission_structured.txt").write_text(clean_struct, encoding="utf-8")
 
-        media_records, toc_diag = _extract_media_and_toc(scrubbed_docx, media_dir)
+        media_records = _extract_media(scrubbed_docx, media_dir)
         pdf_path = wroot / "submission.pdf"
         pdf_engine = convert_docx_to_paginated_pdf(scrubbed_docx, pdf_path)
-        rendered_pages = render_pdf_to_pages_and_md(pdf_path, pages_dir, pages_md_path, "参评标书", page_file_prefix="page_")
+        rendered_pages = render_pdf_to_pages_and_md(pdf_path, pages_dir, pages_txt_path, "参评标书", page_file_prefix="page_")
 
-    clean_pages, pdf_hits = scrub_text(pages_md_path.read_text(encoding="utf-8"), brand_pats, disc_pats, repl, ph_pats, ph_repl)
+    clean_pages, pdf_hits = scrub_text(pages_txt_path.read_text(encoding="utf-8"), brand_pats, disc_pats, repl, ph_pats, ph_repl)
     if pdf_hits:
-        pages_md_path.write_text(clean_pages, encoding="utf-8")
+        pages_txt_path.write_text(clean_pages, encoding="utf-8")
     cjk_stats = assert_pdf_cjk_render_integrity(clean_struct, clean_pages, label=src_docx.name)
 
-    for nm, txt in (("submission_structured.md", clean_struct), ("submission_pages.md", clean_pages)):
+    for nm, txt in (("submission_structured.txt", clean_struct), ("submission_pages.txt", clean_pages)):
         for bp in brand_pats:
             m = bp.search(txt)
             if m:
@@ -778,25 +730,7 @@ def prepare_anonymous_submission(src_docx: Path, redaction_json: Path, out_dir: 
             if DISCLAIMER_HEADER_RE.match(ln.strip()):
                 raise RuntimeError(f"[前置免责页拦截] {src_docx.name} -> {nm} 残留免责声明标题: {ln.strip()}")
 
-    # 纯数值型目录页码偏移指标（零评标判断文案）
-    page_blocks = [
-        (int(m.group(1)), re.sub(r"\s+", "", m.group(2)))
-        for m in re.finditer(r"=== \[参评标书 第 (\d+) 页 / 共 \d+ 页\] ===\n(.*?)(?=(?:\n\n=== \[参评标书)|\Z)", clean_pages, re.S)
-    ]
-    ratios: list[float] = []
-    for te in toc_diag["toc_entries"]:
-        key = re.sub(r"\s+", "", te["claimed_title"])
-        rp = next((pno for pno, body in page_blocks if len(key) >= 3 and key in body), None)
-        te["rendered_pdf_page"] = rp
-        if te["claimed_page"] and rp:
-            ratios.append(rp / te["claimed_page"])
-    toc_diag["pdf_layout_engine"] = pdf_engine
-    toc_diag["orig_docx_has_saved_page_breaks"] = lrpb_cnt > 0
-    toc_diag["rendered_total_pages"] = rendered_pages
-    toc_diag["median_rendered_to_claimed_page_ratio"] = round(statistics.median(ratios), 3) if ratios else None
-
     (out_dir / "media_index.json").write_text(json.dumps(media_records, ensure_ascii=False, indent=2), encoding="utf-8")
-    (out_dir / "toc_diagnostics.json").write_text(json.dumps(toc_diag, ensure_ascii=False, indent=2), encoding="utf-8")
 
     return {
         "scrubbed_docx_sha256": scrubbed_sha,

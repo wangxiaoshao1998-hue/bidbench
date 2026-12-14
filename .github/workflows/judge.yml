@@ -458,14 +458,14 @@ jobs:
               [ -d "$d" ] || continue
               aid="$(basename "$d")"
               mkdir -p "bundle_prep/prepared_materials/submissions/${aid}"
-              for fn in submission_pages.md submission_structured.md toc_diagnostics.json media_index.json; do
+              for fn in submission_pages.txt submission_structured.txt media_index.json; do
                 [ -f "$d/${fn}" ] && cp "$d/${fn}" "bundle_prep/prepared_materials/submissions/${aid}/"
               done
             done
           fi
           if [ -d "judging_output/prepared_materials/tender" ]; then
             mkdir -p bundle_prep/prepared_materials/tender
-            for fn in tender_full.md tender_pages.md tender_manifest.json; do
+            for fn in tender_pages.txt tender_manifest.json; do
               [ -f "judging_output/prepared_materials/tender/${fn}" ] && cp "judging_output/prepared_materials/tender/${fn}" bundle_prep/prepared_materials/tender/
             done
           fi

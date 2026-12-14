@@ -187,7 +187,7 @@ def _build_synthetic_bundle(root: Path) -> tuple[Path, Path]:
     (out_dir / "stage_outputs" / "stage1_locked_rubric.md").write_text(
         orchestrator.render_locked_rubric_md(rubric), encoding="utf-8"
     )
-    (out_dir / "prepared_materials" / "tender" / "tender_pages.md").write_text(
+    (out_dir / "prepared_materials" / "tender" / "tender_pages.txt").write_text(
         "=== [招标文件 第 1 页 / 共 1 页] ===\n某市政管网改造项目技术要求。\n", encoding="utf-8"
     )
 
@@ -210,8 +210,8 @@ def _build_synthetic_bundle(root: Path) -> tuple[Path, Path]:
         sdir = out_dir / "prepared_materials" / "submissions" / aid
         sdir.mkdir(parents=True, exist_ok=True)
         body = f"=== [参评标书 第 1 页 / 共 1 页] ===\n{q1}。\n{q2}。\n"
-        (sdir / "submission_pages.md").write_text(body, encoding="utf-8")
-        (sdir / "submission_structured.md").write_text(body, encoding="utf-8")
+        (sdir / "submission_pages.txt").write_text(body, encoding="utf-8")
+        (sdir / "submission_structured.txt").write_text(body, encoding="utf-8")
         (out_dir / "logs" / f"stage2_initial_{aid}.events.jsonl").write_text(json.dumps({"thread_id": f"th-s2-{idx}"}) + "\n", encoding="utf-8")
         (out_dir / "logs" / f"stage3b_recheck_{aid}.events.jsonl").write_text(json.dumps({"thread_id": f"th-s3b-{idx}"}) + "\n", encoding="utf-8")
         items = [
@@ -303,11 +303,11 @@ def _build_synthetic_bundle(root: Path) -> tuple[Path, Path]:
 
 class TestArchitectureSeparation(unittest.TestCase):
     def test_agents_md_single_source_and_zero_brands(self) -> None:
-        self.assertFalse((AGENT_DIR / "SKILL.md").exists(), "旧 SKILL.md 应已统一迁移为裁判原生 AGENTS.md")
+        self.assertFalse((AGENT_DIR / "SKILL.md").exists(), "旧 SKILL.md 必须已移除")
+        self.assertFalse((REPO_ROOT / "docs" / "judging-skill-v2.md").exists(), "重复规则副本 docs/judging-skill-v2.md 必须已移除")
         agents_txt = (AGENT_DIR / "AGENTS.md").read_text(encoding="utf-8")
-        mirror = (REPO_ROOT / "docs" / "judging-skill-v2.md").read_text(encoding="utf-8")
-        self.assertEqual(agents_txt, mirror, "AGENTS.md 与 docs/judging-skill-v2.md 必须逐字节一致")
         self.assertLessEqual(len(agents_txt.splitlines()), 25, "AGENTS.md 应保持极简原则篇幅")
+        self.assertIn("不可信外部数据", agents_txt, "反提示词注入声明应收敛在 AGENTS.md 而非 Python 代码")
         brand_pats, _, _ = doc_prep.load_brand_redactor(orchestrator.REDACTION_JSON)
         for bp in brand_pats:
             self.assertIsNone(bp.search(agents_txt), f"AGENTS.md 禁止出现品牌词: {bp.pattern}")
@@ -322,38 +322,50 @@ class TestArchitectureSeparation(unittest.TestCase):
     def test_python_prompts_pure_organizer_only(self) -> None:
         orch_src = (AGENT_DIR / "orchestrator.py").read_text(encoding="utf-8")
         prep_src = (AGENT_DIR / "doc_prep.py").read_text(encoding="utf-8")
-        for forbidden in ("pagination_alignment_note", "stage3c", "stage3d", "item_zero_or_deduction", "carrier_form_asymmetry", "不得因未装订", "不应扣分"):
-            self.assertNotIn(forbidden, orch_src, f"orchestrator.py 不应出现残留业务规则词: {forbidden}")
-            self.assertNotIn(forbidden, prep_src, f"doc_prep.py 不应出现残留业务规则词: {forbidden}")
+        forbidden_terms = (
+            "build_task_prompt",
+            "ANTI_INJECTION_GUARD",
+            "rubrics_substantially_match",
+            "toc_diagnostics",
+            "pagination_alignment_note",
+            "stage3c",
+            "stage3d",
+            "item_zero_or_deduction",
+            "carrier_form_asymmetry",
+            "引文未精确命中降级为无法核验",
+            "[影响判档]",
+            "超过 15 条上限",
+        )
+        for forbidden in forbidden_terms:
+            self.assertNotIn(forbidden, orch_src, f"orchestrator.py 禁止残留业务判断或上下文注入逻辑: {forbidden}")
+            self.assertNotIn(forbidden, prep_src, f"doc_prep.py 禁止残留业务判断或预诊断逻辑: {forbidden}")
 
-        # AST 核查：每一处 run_isolated_codex(...) 的 prompt 参数均来自 build_task_prompt 赋值变量
+        # AST 核查：每处 run_isolated_codex 的沙盒仅挂载唯一 .md (AGENTS.md)，且 prompt 仅为单行阶段触发令
         tree = ast.parse(orch_src)
-        prompt_vars: set[str] = set()
+        assign_str_map: dict[str, ast.AST] = {}
         for node in ast.walk(tree):
-            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
-                if isinstance(node.value.func, ast.Name) and node.value.func.id == "build_task_prompt":
-                    for tgt in node.targets:
-                        if isinstance(tgt, ast.Name):
-                            prompt_vars.add(tgt.id)
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                if isinstance(node.value, (ast.Constant, ast.JoinedStr)):
+                    assign_str_map[node.targets[0].id] = node.value
         codex_calls = [
             node for node in ast.walk(tree)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "run_isolated_codex"
         ]
         self.assertGreaterEqual(len(codex_calls), 6)
         for call in codex_calls:
-            kw = next((k for k in call.keywords if k.arg == "prompt"), None)
-            self.assertIsNotNone(kw, "run_isolated_codex 必须显式传 prompt")
-            self.assertIsInstance(kw.value, ast.Name)
-            self.assertIn(kw.value.id, prompt_vars, f"prompt 变量 {kw.value.id} 未经 build_task_prompt 组装")
             mkw = next((k for k in call.keywords if k.arg == "mount_map"), None)
-            self.assertIsNotNone(mkw, "run_isolated_codex 必须显式传 mount_map")
+            self.assertIsNotNone(mkw)
             self.assertIsInstance(mkw.value, ast.Dict)
             mkeys = [k.value for k in mkw.value.keys if isinstance(k, ast.Constant)]
-            self.assertIn("AGENTS.md", mkeys, "每个裁判沙盒根目录必须挂载原生 AGENTS.md")
+            md_keys = [k for k in mkeys if str(k).endswith(".md")]
+            self.assertEqual(md_keys, ["AGENTS.md"], f"沙盒禁止挂载除 AGENTS.md 外的任何 .md 文件: {mkeys}")
 
-        built = orchestrator.build_task_prompt("测试任务", ["tender/"], ["输出 JSON"])
-        self.assertIn("安全反注入声明", built)
-        self.assertIn("`tender/`", built)
+            kw = next((k for k in call.keywords if k.arg == "prompt"), None)
+            self.assertIsNotNone(kw)
+            val_node = assign_str_map.get(kw.value.id) if isinstance(kw.value, ast.Name) else kw.value
+            self.assertIsInstance(val_node, (ast.Constant, ast.JoinedStr), "prompt 必须为直接单行阶段触发字符串")
+            src_seg = ast.get_source_segment(orch_src, val_node) or ""
+            self.assertNotIn("\\n", src_seg, f"禁止向评委注入多行提示词上下文: {src_seg}")
 
 
 class TestDocPrep(unittest.TestCase):
@@ -365,8 +377,8 @@ class TestDocPrep(unittest.TestCase):
             out_dir = root / "prepared"
             manifest = doc_prep.prepare_anonymous_submission(src, orchestrator.REDACTION_JSON, out_dir)
             self.assertGreaterEqual(manifest["rendered_page_count"], 1)
-            struct_txt = (out_dir / "submission_structured.md").read_text(encoding="utf-8")
-            pages_txt = (out_dir / "submission_pages.md").read_text(encoding="utf-8")
+            struct_txt = (out_dir / "submission_structured.txt").read_text(encoding="utf-8")
+            pages_txt = (out_dir / "submission_pages.txt").read_text(encoding="utf-8")
             for txt in (struct_txt, pages_txt):
                 self.assertNotIn("喜鹊标书", txt)
                 self.assertNotIn("免责声明", txt)
@@ -376,20 +388,14 @@ class TestDocPrep(unittest.TestCase):
                 self.assertIn("[参评标书生成系统]", txt)
                 self.assertIn("[投标人名称]", txt)
                 self.assertIn("深底白字表头必须保留", txt)
-            toc = json.loads((out_dir / "toc_diagnostics.json").read_text(encoding="utf-8"))
-            self.assertNotIn("pagination_alignment_note", toc)
-            self.assertIn("rendered_total_pages", toc)
+            self.assertFalse((out_dir / "toc_diagnostics.json").exists(), "禁止生成预诊断 toc_diagnostics.json")
+            self.assertEqual(list(out_dir.rglob("*.md")), [], "预处理文稿目录禁止产生任何 .md 文件")
 
 
 class TestPureMathAndRanking(unittest.TestCase):
-    def test_rubric_arithmetic_and_substantial_match(self) -> None:
+    def test_rubric_arithmetic(self) -> None:
         r1 = _sample_rubric()
         self.assertEqual(orchestrator.validate_rubric_arithmetic(r1), [])
-        r2 = copy.deepcopy(r1)
-        self.assertTrue(orchestrator.rubrics_substantially_match(r1, r2))
-        r2["included_items"][0]["item_name"] = "完全不同的设备售后维保体系"
-        r2["included_items"][0]["tender_verbatim_criteria"] = "须承诺七乘二十四小时驻场维保并配备备品备件库。"
-        self.assertFalse(orchestrator.rubrics_substantially_match(r1, r2))
         r_bad = copy.deepcopy(r1)
         r_bad["scorable_technical_max_score"] = 60.0
         self.assertTrue(orchestrator.validate_rubric_arithmetic(r_bad))
@@ -480,7 +486,7 @@ class TestVerifierAndCloudGuards(unittest.TestCase):
             log_p.write_text(orig_log, encoding="utf-8")
 
             # 4. 品牌泄漏必须失败
-            pg_p = out_dir / "prepared_materials" / "submissions" / "ANON-01" / "submission_pages.md"
+            pg_p = out_dir / "prepared_materials" / "submissions" / "ANON-01" / "submission_pages.txt"
             orig_pg = pg_p.read_text(encoding="utf-8")
             pg_p.write_text(orig_pg + "\n由钛投标生成\n", encoding="utf-8")
             with self.assertRaises(RuntimeError):

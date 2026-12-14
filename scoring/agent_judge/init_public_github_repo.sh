@@ -51,7 +51,7 @@ for f in "${SRC_ROOT}/sampling/"*.py "${SRC_ROOT}/sampling/"*.html; do
   fi
 done
 
-for doc in SPEC_CONTRACT.md judging-skill-v2.md sampling-protocol.md pricing-protocol.md p0-checklist.md github-subscription-pipeline.md vendor-operation-mapping.md; do
+for doc in SPEC_CONTRACT.md sampling-protocol.md pricing-protocol.md p0-checklist.md github-subscription-pipeline.md vendor-operation-mapping.md; do
   if [ -f "${SRC_ROOT}/docs/${doc}" ]; then
     cp "${SRC_ROOT}/docs/${doc}" "${DST_ROOT}/docs/${doc}"
   fi

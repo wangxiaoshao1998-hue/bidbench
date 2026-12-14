@@ -141,18 +141,18 @@ def verify_bundle(out_dir: Path, *, min_quote_hit_rate: float = 90.0, case_dir: 
     # 3. 脱敏文本零品牌词/免责页核查 + 加载各卷语料
     brand_pats, _, _ = load_brand_redactor(REDACTION_JSON)
     tender_allow = json.dumps(locked_rubric, ensure_ascii=False).lower()
-    t_md = out_dir / "prepared_materials" / "tender" / "tender_pages.md"
-    if t_md.is_file():
-        tender_allow += "\n" + t_md.read_text(encoding="utf-8", errors="ignore").lower()
+    t_txt = out_dir / "prepared_materials" / "tender" / "tender_pages.txt"
+    if t_txt.is_file():
+        tender_allow += "\n" + t_txt.read_text(encoding="utf-8", errors="ignore").lower()
 
     corpora: dict[str, str] = {}
     stage2_by_aid: dict[str, dict[str, Any]] = {}
     stage3_by_aid: dict[str, dict[str, Any]] = {}
     for aid in anon_ids:
         sdir = out_dir / "prepared_materials" / "submissions" / aid
-        p_txt = (sdir / "submission_pages.md").read_text(encoding="utf-8")
-        s_txt = (sdir / "submission_structured.md").read_text(encoding="utf-8")
-        for nm, txt in (("submission_pages.md", p_txt), ("submission_structured.md", s_txt)):
+        p_txt = (sdir / "submission_pages.txt").read_text(encoding="utf-8")
+        s_txt = (sdir / "submission_structured.txt").read_text(encoding="utf-8")
+        for nm, txt in (("submission_pages.txt", p_txt), ("submission_structured.txt", s_txt)):
             for bp in brand_pats:
                 for m in bp.finditer(txt):
                     if m.group(0).lower() not in tender_allow:
