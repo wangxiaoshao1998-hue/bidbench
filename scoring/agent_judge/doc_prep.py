@@ -612,6 +612,50 @@ def _extract_media(scrubbed_docx: Path, media_dir: Path) -> list[dict[str, Any]]
     return media_records
 
 
+def extract_media_ocr_corpus(media_dir: Path, redaction_json: Path) -> str:
+    """提取内嵌配图中的可见文字，仅用于程序侧引文防幻觉回查（不挂载进评委沙盒）。"""
+    imgs = sorted(p for p in media_dir.glob("*") if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png"}) if media_dir.is_dir() else []
+    if not imgs:
+        return ""
+    raw_ocr = ""
+    if sys.platform == "darwin" and shutil.which("swift"):
+        swift_ocr = (
+            "import Foundation\nimport Vision\n"
+            "for path in CommandLine.arguments.dropFirst() {\n"
+            "  let url = URL(fileURLWithPath: path)\n"
+            "  let req = VNRecognizeTextRequest()\n"
+            "  req.recognitionLevel = .accurate\n"
+            "  req.recognitionLanguages = [\"zh-Hans\", \"en-US\"]\n"
+            "  let handler = VNImageRequestHandler(url: url, options: [:])\n"
+            "  try? handler.perform([req])\n"
+            "  let txt = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: \"\\n\")\n"
+            "  if !txt.isEmpty { print(\"=== \" + url.lastPathComponent + \" ===\\n\" + txt) }\n"
+            "}\n"
+        )
+        with tempfile.NamedTemporaryFile("w", suffix=".swift", delete=False, encoding="utf-8") as sf:
+            sf.write(swift_ocr)
+            sp = Path(sf.name)
+        try:
+            proc = subprocess.run(["swift", str(sp)] + [str(x) for x in imgs], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=300)
+            if proc.returncode == 0:
+                raw_ocr = proc.stdout
+        finally:
+            sp.unlink(missing_ok=True)
+    elif shutil.which("tesseract"):
+        parts: list[str] = []
+        for img_p in imgs:
+            proc = subprocess.run(["tesseract", str(img_p), "stdout", "-l", "chi_sim+eng", "--psm", "6"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60)
+            if proc.returncode == 0 and proc.stdout.strip():
+                parts.append(f"=== {img_p.name} ===\n{proc.stdout.strip()}")
+        raw_ocr = "\n".join(parts)
+    if not raw_ocr:
+        return ""
+    brand_pats, disc_pats, repl = load_brand_redactor(redaction_json)
+    ph_pats, ph_repl = _load_placeholder_redactor(redaction_json)
+    cleaned, _ = scrub_text(raw_ocr, brand_pats, disc_pats, repl, ph_pats, ph_repl)
+    return cleaned
+
+
 def prepare_tender_bundle(input_dir: Path, out_dir: Path) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     pages_dir = out_dir / "pages"

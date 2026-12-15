@@ -128,7 +128,7 @@ jobs:
       - name: Install deterministic PDF layout tools, bubblewrap, CJK fonts & pinned OpenAI Codex CLI
         run: |
           sudo apt-get update
-          sudo apt-get install -y libreoffice fonts-noto-cjk fonts-wqy-zenhei fonts-wqy-microhei poppler-utils bubblewrap git-lfs
+          sudo apt-get install -y libreoffice fonts-noto-cjk fonts-wqy-zenhei fonts-wqy-microhei poppler-utils tesseract-ocr tesseract-ocr-chi-sim bubblewrap git-lfs
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           sudo sysctl -w kernel.unprivileged_userns_clone=1 2>/dev/null || true
           npm install -g "@openai/codex@${PINNED_CODEX_NPM_VERSION}"
@@ -462,6 +462,10 @@ jobs:
                 [ -f "$d/${fn}" ] && cp "$d/${fn}" "bundle_prep/prepared_materials/submissions/${aid}/"
               done
             done
+          fi
+          if [ -d "judging_output/prepared_materials/media_ocr" ]; then
+            mkdir -p bundle_prep/prepared_materials/media_ocr
+            cp judging_output/prepared_materials/media_ocr/*.txt bundle_prep/prepared_materials/media_ocr/ 2>/dev/null || true
           fi
           if [ -d "judging_output/prepared_materials/tender" ]; then
             mkdir -p bundle_prep/prepared_materials/tender

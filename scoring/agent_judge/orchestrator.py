@@ -37,6 +37,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scoring.agent_judge.doc_prep import (  # noqa: E402
+    extract_media_ocr_corpus,
     load_brand_redactor,
     prepare_anonymous_submission,
     prepare_tender_bundle,
@@ -944,18 +945,26 @@ def run_pipeline(
 
     anon_entries = blind_key["mapping"]
     anon_ids = [e["anon_id"] for e in anon_entries]
+    media_ocr_dir = prep_root / "media_ocr"
+    media_ocr_dir.mkdir(parents=True, exist_ok=True)
     sub_corpora: dict[str, str] = {}
     for e in anon_entries:
         aid = e["anon_id"]
         sdir = prep_root / "submissions" / aid
         mpath = manifests_dir / f"{aid}_manifest.json"
+        ocr_path = media_ocr_dir / f"{aid}_media_ocr.txt"
         if not (resume and mpath.exists() and (sdir / "submission_pages.txt").exists()):
             if sdir.exists():
                 shutil.rmtree(sdir)
             m_info = prepare_anonymous_submission(case_dir / "submissions" / e["submission_file"], REDACTION_JSON, sdir)
             mpath.write_text(json.dumps(m_info, ensure_ascii=False, indent=2), encoding="utf-8")
+            ocr_path.write_text(extract_media_ocr_corpus(sdir / "media", REDACTION_JSON), encoding="utf-8")
+        elif not ocr_path.exists():
+            ocr_path.write_text(extract_media_ocr_corpus(sdir / "media", REDACTION_JSON), encoding="utf-8")
         sub_corpora[aid] = normalize_for_quote_match(
-            (sdir / "submission_pages.txt").read_text(encoding="utf-8") + "\n" + (sdir / "submission_structured.txt").read_text(encoding="utf-8")
+            (sdir / "submission_pages.txt").read_text(encoding="utf-8")
+            + "\n" + (sdir / "submission_structured.txt").read_text(encoding="utf-8")
+            + "\n" + ocr_path.read_text(encoding="utf-8")
         )
 
     # Step 2: 5 卷物理隔离盲评

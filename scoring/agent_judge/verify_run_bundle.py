@@ -162,7 +162,9 @@ def verify_bundle(out_dir: Path, *, min_quote_hit_rate: float = 90.0, case_dir: 
                 if DISCLAIMER_HEADER_RE.match(ln.strip()):
                     errors.append(f"[免责页泄漏] {aid}/{nm} 残留免责标题: {ln.strip()}")
                     break
-        corpora[aid] = normalize_for_quote_match(p_txt + "\n" + s_txt)
+        ocr_p = out_dir / "prepared_materials" / "media_ocr" / f"{aid}_media_ocr.txt"
+        ocr_txt = ocr_p.read_text(encoding="utf-8") if ocr_p.is_file() else ""
+        corpora[aid] = normalize_for_quote_match(p_txt + "\n" + s_txt + "\n" + ocr_txt)
 
         s2_p = out_dir / "stage_outputs" / f"stage2_initial_{aid}.json"
         if s2_p.is_file():
