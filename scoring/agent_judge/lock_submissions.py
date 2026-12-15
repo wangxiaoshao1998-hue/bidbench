@@ -115,6 +115,11 @@ def build_submissions_lock(
     if not is_pilot:
         if cfg.get("match_seq") is None or int(cfg["match_seq"]) < 1:
             raise RuntimeError(f"正式赛季场次 ({case_dir.name}) case-config.json 必须包含正整数 match_seq (>= 1)！")
+        recheck_p = case_dir / "evidence" / "preflight_recheck.json"
+        if not recheck_p.is_file() or not json.loads(recheck_p.read_text(encoding="utf-8")).get("recheck_signed_off"):
+            raise RuntimeError(
+                f"正式赛季场次 ({case_dir.name}) 缺少已签收的发车前独立盲审与后置历史差异核验凭证 ({recheck_p})！"
+            )
         if not pre_rubric_snapshot and (not rubric_path.is_file() or not commit_path.is_file()):
             raise RuntimeError(
                 f"正式赛季场次 ({case_dir.name}) 生成最终 submissions-lock.json 前必须先完成云端锁表 "

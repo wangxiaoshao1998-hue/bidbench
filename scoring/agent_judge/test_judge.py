@@ -585,6 +585,113 @@ class TestVerifierAndCloudGuards(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 codex_sub_helper.scrub_check_directory(leak_dir)
 
+    def test_zero_anchoring_preflight_recheck_gate(self) -> None:
+        from sampling import recheck_history_reference
+
+        with tempfile.TemporaryDirectory(prefix="bb_test_rechk_") as td:
+            cases_root = Path(td)
+            # #001 首场无历史基线：若独立复查发现未点亮更高档位或未展开下拉框，物理阻断签收
+            m1 = cases_root / "M001"
+            (m1 / "evidence").mkdir(parents=True)
+            (m1 / "evidence" / "config_before_xique_expanded.png").write_bytes(b"png1")
+            (m1 / "case-config.json").write_text(
+                json.dumps(
+                    {
+                        "case_id": "M001",
+                        "match_seq": 1,
+                        "contestants": [
+                            {
+                                "id": "xique",
+                                "display_name": "喜鹊标书AI",
+                                "software_version": "v2.33",
+                                "balance_before": "1600 喜币",
+                                "balance_after": "1160 喜币",
+                                "estimated_cost": "440 喜币",
+                                "selected_bundle": {"layout": "旗舰·增强图文"},
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            bad_rb = m1 / "bad_rb.json"
+            bad_rb.write_text(
+                json.dumps(
+                    {
+                        "vendors": {
+                            "xique": {
+                                "dropdowns_and_advanced_expanded_checked": True,
+                                "unselected_higher_tier_found": True,
+                                "unselected_detail": "发现增强图文未点亮",
+                            }
+                        }
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(RuntimeError):
+                recheck_history_reference.record_recheck_signoff(m1, "测试", "auditor", bad_rb)
+
+            ok_rb = m1 / "ok_rb.json"
+            ok_rb.write_text(
+                json.dumps(
+                    {
+                        "vendors": {
+                            "xique": {
+                                "dropdowns_and_advanced_expanded_checked": True,
+                                "unselected_higher_tier_found": False,
+                            }
+                        }
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            recheck_history_reference.record_recheck_signoff(m1, "首场天花板核验通过", "auditor", ok_rb)
+            (m1 / "submissions-lock.json").write_text(
+                json.dumps(
+                    {
+                        "entries": [
+                            {"id": "xique", "generation_status": "completed", "balance_before": "1600 喜币", "balance_after": "1160 喜币"}
+                        ]
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            # #002 后置历史差异：预估消耗从 440 缩水到 320 (>=15%) 时必须亮警觉且未核定升级前禁止签收
+            m2 = cases_root / "M002"
+            (m2 / "evidence").mkdir(parents=True)
+            (m2 / "evidence" / "config_before_xique.png").write_bytes(b"png2")
+            (m2 / "case-config.json").write_text(
+                json.dumps(
+                    {
+                        "case_id": "M002",
+                        "match_seq": 2,
+                        "contestants": [
+                            {
+                                "id": "xique",
+                                "display_name": "喜鹊标书AI",
+                                "software_version": "v2.33",
+                                "balance_before": "1500 喜币",
+                                "estimated_cost": "320 喜币",
+                                "selected_bundle": {"layout": "旗舰·增强图文"},
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            rep2 = recheck_history_reference.build_preflight_alert_report(m2)
+            self.assertTrue(rep2["vendors"][0]["has_historical_diff"])
+            self.assertTrue(any("预估消耗缩水警觉" in a for a in rep2["vendors"][0]["alerts"]))
+            with self.assertRaises(RuntimeError):
+                recheck_history_reference.record_recheck_signoff(m2, "未消解差异尝试签收", "auditor", ok_rb)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
