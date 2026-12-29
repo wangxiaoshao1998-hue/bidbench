@@ -1,0 +1,48 @@
+{
+  "schema": "bidbench.scorecard.v2",
+  "release_version": "v4.2.3",
+  "run_tag": "official",
+  "generation_status": "completed",
+  "case_id": "BB-CAL-20261229-SMOKE02",
+  "vendor_id": "xique",
+  "product_name": "喜鹊标书AI",
+  "submission_file": "xique.docx",
+  "submission_sha256": "ee5f0ab3a229d895be8ac123fca8e00a8f16a5fca8520483e484778765752b0f",
+  "anon_id": "ANON-02",
+  "judge_model": "gpt-6.3-astra",
+  "reasoning_effort": "max",
+  "technical_score": 34.0,
+  "technical_max_score": 40.0,
+  "score_100": 85.0,
+  "score_rate_pct": 85.0,
+  "se_100": 0.0,
+  "panel_raw_totals": [
+    34.0,
+    34.0,
+    34.0
+  ],
+  "raw_total": 85.0,
+  "final_total": 85.0,
+  "rank": 1,
+  "rank_lo": 1,
+  "rank_hi": 1,
+  "valid_rank": 1,
+  "rank_status": "名次稳定",
+  "compliance_status": "passed",
+  "substantive_pass": true,
+  "independent_disqualification_count": 0,
+  "disqualified_clause_count": 0,
+  "disqualification_summary": "通过",
+  "triggered_disqualifications": [],
+  "subthreshold_accumulated_notices": [],
+  "se_estimable": true,
+  "se_delta_100": {
+    "ANON-01": 0.0
+  },
+  "quote_verification": {
+    "checked_quotes": 81,
+    "verified_quotes": 81,
+    "hit_rate_pct": 100.0,
+    "unmatched_samples": []
+  }
+}

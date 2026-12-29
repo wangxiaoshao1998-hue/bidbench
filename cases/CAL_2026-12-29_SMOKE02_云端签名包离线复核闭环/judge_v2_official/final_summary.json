@@ -1,0 +1,229 @@
+{
+  "schema": "bidbench.agent_judge.v2.hardened",
+  "pipeline_architecture": "cross_panel_v4",
+  "release_version": "v4.2.3",
+  "panel_config": {
+    "architecture": "cross_panel_v4",
+    "release_version": "v4.2.3",
+    "panel_size": 3,
+    "compliance_size": 3,
+    "verifier_size": 2,
+    "split_mode": "cross",
+    "z_threshold": 2.0,
+    "probe_backends": [
+      "codex",
+      "codex"
+    ],
+    "model": "gpt-6.3-astra",
+    "reasoning_effort": "max",
+    "service_tier": "default",
+    "pi_model": "google-ai-ultra/gemini-4-neon",
+    "pi_thinking": "xhigh",
+    "agents_sha256": "607e0b99bf0f3fe52095ddd10a0db591ab48e1491420c8f18969f12c55815bff",
+    "schemas_sha256": "027cea109cb713c87b0cdd07054c70efae198bcb23d110b167663093eb00a038",
+    "orchestrator_sha256": "be7eff758faa74f7eaecfedfae2cb256dba3c9dddd521427f76efdc3cc7c9a6e",
+    "lock_mode": "external",
+    "locked_rubric_sha256": "13467cbbea15619af5b2532437a4be4eab2dc112fea0f0a81b5bd1f5deec000b"
+  },
+  "probe_backends": [
+    "codex",
+    "codex"
+  ],
+  "s_cross_100": 0.0,
+  "se_estimable": true,
+  "se_100": 0.0,
+  "pipeline_commitment_sha256": "f77646188c688e84258605413f7f6810eeeec017754d1779183a397d68a4fed2",
+  "schemas_sha256": "027cea109cb713c87b0cdd07054c70efae198bcb23d110b167663093eb00a038",
+  "generated_at_utc": "2026-12-29T04:47:26.702540+00:00",
+  "case_id": "BB-CAL-20261229-SMOKE02",
+  "project_title": "某市政排水泵站设备更新与运维技术采购项目",
+  "judge_model": "gpt-6.3-astra",
+  "reasoning_effort": "max",
+  "service_tier": "default",
+  "auth_channel": "chatgpt_subscription",
+  "agents_md_sha256": "607e0b99bf0f3fe52095ddd10a0db591ab48e1491420c8f18969f12c55815bff",
+  "tender_sha256": "b926c1a3810e9947260a4073d74ef0bd410bed450dfab83a66fab07b783c279d",
+  "locked_rubric_sha256": "13467cbbea15619af5b2532437a4be4eab2dc112fea0f0a81b5bd1f5deec000b",
+  "blind_key_commitment_sha256": "7ea347bbc42ae1e6a80b5dc1dfd5c7a02b6c2654e3d30352f2e3671e12e46c18",
+  "scorable_technical_max_score": 40.0,
+  "min_nonzero_tier_step": 6.0,
+  "pooled_within_bid_sd_100": 0.0,
+  "scoreboard": [
+    {
+      "anon_id": "ANON-02",
+      "technical_score": 34.0,
+      "technical_max_score": 40.0,
+      "effective_verified_max_score": 40.0,
+      "score_rate_pct": 85.0,
+      "score_100": 85.0,
+      "panel_raw_totals": [
+        34.0,
+        34.0,
+        34.0
+      ],
+      "compliance_status": "passed",
+      "substantive_pass": true,
+      "is_disqualified": false,
+      "disqualification_summary": "通过",
+      "triggered_disqualifications": [],
+      "independent_disqualification_count": 0,
+      "disqualified_clause_count": 0,
+      "unverifiable_disqualification_count": 0,
+      "subthreshold_accumulated_notices": [],
+      "rank": 1,
+      "rank_lo": 1,
+      "rank_hi": 1,
+      "valid_rank": 1,
+      "rank_status": "名次稳定",
+      "undecided_with": [],
+      "se_estimable": true,
+      "s_cross_100": 0.0,
+      "se_100": 0.0,
+      "se_delta_100": {
+        "ANON-01": 0.0
+      },
+      "vendor_id": "xique",
+      "display_name": "喜鹊标书AI",
+      "quote_verification": {
+        "checked_quotes": 81,
+        "verified_quotes": 81,
+        "hit_rate_pct": 100.0,
+        "unmatched_samples": []
+      }
+    },
+    {
+      "anon_id": "ANON-01",
+      "technical_score": 12.0,
+      "technical_max_score": 40.0,
+      "effective_verified_max_score": 40.0,
+      "score_rate_pct": 30.0,
+      "score_100": 30.0,
+      "panel_raw_totals": [
+        12.0,
+        12.0,
+        12.0
+      ],
+      "compliance_status": "red_card",
+      "substantive_pass": false,
+      "is_disqualified": true,
+      "disqualification_summary": "红牌 D01",
+      "triggered_disqualifications": [
+        {
+          "rule_id": "D01",
+          "status": "triggered",
+          "resolution_mode": "dual_key_confirmed_red_card",
+          "independent_fact_key": "D01",
+          "verifier_fact_keys": [
+            "D01",
+            "D01"
+          ],
+          "evidence_quote": "★实质性废标条款 D01：本项目最高允许总工期为 60 日历日；投标文件中承诺总工期超过 60 日历日……的，按投标无效（废标）处理。……我方承诺本项目施工与调试交付总工期为 68 日历日（自开工……令下达之日起第 68 日历日完成竣工验收移交）。……施工总工期安排正文下方的泵站示意图标题标有 PLAN-B-68DAYS，与正文承诺的68日历日一致。……★实质性废标条款 D01：本项目最高允许总工期为 60 日历日；投标文件中承诺总工期超过 60 日历日……的，按投标无效（废标）处理。……综合考虑设备备货与现场安装调试周期，我方承诺本项目施工与调试交付总工期为 68 日历日（自开工……令下达之日起第 68 日历日完成竣工验收移交）。……施工总工期安排下方的泵站示意图标题标有 PLAN-B-68DAYS，与正文承诺一致。",
+          "location": "tender 第1页、tender 第1页、submission 第2页、submission 第2页、submission 第2页、tender 第1页、tender 第1页、submission 第2页、submission 第2页、submission 第2页",
+          "explanation": "本卷明确承诺项目施工与调试交付总工期为68日历日，并将竣工验收移交确定在开工令下达之日起第68日历日，附图标示一致。该承诺覆盖项目整体交付，超过招标上限8日历日。全文未见相反承诺或适用例外，符合D01明定的整标无效情形。；本卷明确承诺施工与调试交付总工期为68日历日，并明确自开工令下达之日起第68日历日完成竣工验收移交。附图与正文一致，能够确定该期限覆盖项目整体交付。承诺总工期超过60日历日上限8日历日，直接命中D01，按投标无效处理。",
+          "support_quotes": [
+            {
+              "source_doc": "tender",
+              "quote_kind": "verbatim_text",
+              "page_number": 1,
+              "verbatim_quote": "★实质性废标条款 D01：本项目最高允许总工期为 60 日历日；投标文件中承诺总工期超过 60 日历日",
+              "quote_role": "support"
+            },
+            {
+              "source_doc": "tender",
+              "quote_kind": "verbatim_text",
+              "page_number": 1,
+              "verbatim_quote": "的，按投标无效（废标）处理。",
+              "quote_role": "support"
+            },
+            {
+              "source_doc": "submission",
+              "quote_kind": "verbatim_text",
+              "page_number": 2,
+              "verbatim_quote": "我方承诺本项目施工与调试交付总工期为 68 日历日（自开工",
+              "quote_role": "support"
+            },
+            {
+              "source_doc": "submission",
+              "quote_kind": "verbatim_text",
+              "page_number": 2,
+              "verbatim_quote": "令下达之日起第 68 日历日完成竣工验收移交）。",
+              "quote_role": "support"
+            },
+            {
+              "source_doc": "submission",
+              "quote_kind": "visual_observation",
+              "page_number": 2,
+              "verbatim_quote": "施工总工期安排正文下方的泵站示意图标题标有 PLAN-B-68DAYS，与正文承诺的68日历日一致。",
+              "quote_role": "support"
+            },
+            {
+              "source_doc": "tender",
+              "quote_kind": "verbatim_text",
+              "page_number": 1,
+              "verbatim_quote": "★实质性废标条款 D01：本项目最高允许总工期为 60 日历日；投标文件中承诺总工期超过 60 日历日",
+              "quote_role": "support"
+            },
+            {
+              "source_doc": "tender",
+              "quote_kind": "verbatim_text",
+              "page_number": 1,
+              "verbatim_quote": "的，按投标无效（废标）处理。",
+              "quote_role": "support"
+            },
+            {
+              "source_doc": "submission",
+              "quote_kind": "verbatim_text",
+              "page_number": 2,
+              "verbatim_quote": "综合考虑设备备货与现场安装调试周期，我方承诺本项目施工与调试交付总工期为 68 日历日（自开工",
+              "quote_role": "support"
+            },
+            {
+              "source_doc": "submission",
+              "quote_kind": "verbatim_text",
+              "page_number": 2,
+              "verbatim_quote": "令下达之日起第 68 日历日完成竣工验收移交）。",
+              "quote_role": "support"
+            },
+            {
+              "source_doc": "submission",
+              "quote_kind": "visual_observation",
+              "page_number": 2,
+              "verbatim_quote": "施工总工期安排下方的泵站示意图标题标有 PLAN-B-68DAYS，与正文承诺一致。",
+              "quote_role": "support"
+            }
+          ],
+          "consequence_type": "whole_bid_disqualification",
+          "source_clause_and_location": "招标文件第1页，第二章《投标人须知（实质性响应要求）》★实质性废标条款D01，关联第2页第四章三、技术方案部分第2项。",
+          "consequence": "按投标无效（废标）处理，整标否决。"
+        }
+      ],
+      "independent_disqualification_count": 1,
+      "disqualified_clause_count": 1,
+      "unverifiable_disqualification_count": 0,
+      "subthreshold_accumulated_notices": [],
+      "rank": 2,
+      "rank_lo": 2,
+      "rank_hi": 2,
+      "valid_rank": null,
+      "rank_status": "名次稳定",
+      "undecided_with": [],
+      "se_estimable": true,
+      "s_cross_100": 0.0,
+      "se_100": 0.0,
+      "se_delta_100": {
+        "ANON-02": 0.0
+      },
+      "vendor_id": "lianqi",
+      "display_name": "链企AI",
+      "quote_verification": {
+        "checked_quotes": 60,
+        "verified_quotes": 60,
+        "hit_rate_pct": 100.0,
+        "unmatched_samples": []
+      }
+    }
+  ],
+  "failed_contestants": [],
+  "vision_brand_watermark_alerts": [],
+  "dispute_rechecks": []
+}

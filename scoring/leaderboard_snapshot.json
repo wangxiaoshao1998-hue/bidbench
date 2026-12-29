@@ -3,7 +3,8 @@
   "include_pilot": false,
   "total_cases_included": 0,
   "excluded_pilot_case_ids": [
-    "BB-CAL-20261229-SMOKE01"
+    "BB-CAL-20261229-SMOKE01",
+    "BB-CAL-20261229-SMOKE02"
   ],
   "pending_case_ids": [],
   "balance_continuity_verified": true,
