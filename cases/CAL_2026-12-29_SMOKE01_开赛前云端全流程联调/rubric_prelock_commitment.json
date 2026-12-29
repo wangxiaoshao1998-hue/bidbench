@@ -1,0 +1,19 @@
+{
+  "case_id": "BB-CAL-20261229-SMOKE01",
+  "release_version": "v4.2.2",
+  "locked_at_utc": "2026-12-29T04:03:18.344307+00:00",
+  "judge_model": "gpt-6.3-astra",
+  "reasoning_effort": "max",
+  "auth_channel": "chatgpt_subscription",
+  "tender_sha256": "b926c1a3810e9947260a4073d74ef0bd410bed450dfab83a66fab07b783c279d",
+  "agents_md_sha256": "607e0b99bf0f3fe52095ddd10a0db591ab48e1491420c8f18969f12c55815bff",
+  "schemas_sha256": "027cea109cb713c87b0cdd07054c70efae198bcb23d110b167663093eb00a038",
+  "pipeline_commitment_sha256": "9fcb1ed261c536db2cdc57d0b706c74f96071d0621140b1287dbfb48ec1ba7c2",
+  "locked_rubric_sha256": "13467cbbea15619af5b2532437a4be4eab2dc112fea0f0a81b5bd1f5deec000b",
+  "scorable_technical_max_score": 40.0,
+  "prelock_github_repository": "wangxiaoshao1998-hue/bidbench",
+  "prelock_github_run_id": "52444978414",
+  "prelock_github_run_attempt": "1",
+  "prelock_commit_sha": "2821582b98315549af7bc8270aafc8333ce7f406",
+  "prelock_release_tag": "prelock-BB-CAL-20261229-SMOKE01-run-52444978414-a1"
+}
