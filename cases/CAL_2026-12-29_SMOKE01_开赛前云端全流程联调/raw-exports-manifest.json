@@ -1,0 +1,34 @@
+{
+  "schema": "bidbench.raw_exports_snapshot.v2",
+  "case_id": "BB-CAL-20261229-SMOKE01",
+  "match_seq": null,
+  "tender_sha256": "b926c1a3810e9947260a4073d74ef0bd410bed450dfab83a66fab07b783c279d",
+  "rubric_sha256": "",
+  "rubric_commitment_sha256": "",
+  "sealed_at_utc": "2026-12-29T03:57:30+00:00",
+  "min_generation_start_utc": null,
+  "entries": [
+    {
+      "id": "lianqi",
+      "display_name": "链企AI",
+      "generation_status": "completed",
+      "has_formal_score": true,
+      "submission_file": "lianqi.docx",
+      "byte_size": 7028,
+      "sha256": "5b9d89e33fa2c495dea488234adc095900638dbb164b8916093890113b4ed7bb",
+      "chinese_char_count": 186,
+      "table_count": 0
+    },
+    {
+      "id": "xique",
+      "display_name": "喜鹊标书AI",
+      "generation_status": "completed",
+      "has_formal_score": true,
+      "submission_file": "xique.docx",
+      "byte_size": 7485,
+      "sha256": "ee5f0ab3a229d895be8ac123fca8e00a8f16a5fca8520483e484778765752b0f",
+      "chinese_char_count": 408,
+      "table_count": 0
+    }
+  ]
+}
