@@ -482,7 +482,7 @@ jobs:
               [ -f "judging_output/prepared_materials/tender/${fn}" ] && cp "judging_output/prepared_materials/tender/${fn}" bundle_prep/prepared_materials/tender/
             done
           fi
-          for item in start-anchor.json final_summary.json final_anonymous_report.md final_unblinded_calibration_report.md private_blind_key.json contestant_scorecards stage_outputs logs; do
+          for item in start-anchor.json final_summary.json final_anonymous_report.md final_unblinded_calibration_report.md private_blind_key.json contestant_scorecards stage_outputs logs manifests; do
             if [ -e "judging_output/${item}" ]; then
               cp -R "judging_output/${item}" bundle_prep/
             fi

@@ -1,0 +1,25 @@
+{
+  "case_id": "BB-CAL-20261229-SMOKE02",
+  "season_track": "pilot_calibration_v0",
+  "rubric_lock_timing": "late_reveal_after_exports",
+  "evaluated_date": "2026-12-29",
+  "project_name": "某市政排水泵站设备更新与运维技术采购项目（v4.2.3签名包离线复核闭环）",
+  "plan_category": "施工方案",
+  "contestants": [
+    {
+      "id": "xique",
+      "display_name": "喜鹊标书AI",
+      "submission_file": "xique.docx",
+      "generation_status": "completed",
+      "submission_sha256": "ee5f0ab3a229d895be8ac123fca8e00a8f16a5fca8520483e484778765752b0f"
+    },
+    {
+      "id": "lianqi",
+      "display_name": "链企AI",
+      "submission_file": "lianqi.docx",
+      "generation_status": "completed",
+      "submission_sha256": "5b9d89e33fa2c495dea488234adc095900638dbb164b8916093890113b4ed7bb"
+    }
+  ],
+  "tender_sha256": "b926c1a3810e9947260a4073d74ef0bd410bed450dfab83a66fab07b783c279d"
+}

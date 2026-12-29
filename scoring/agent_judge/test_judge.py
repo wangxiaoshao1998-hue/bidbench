@@ -1210,6 +1210,25 @@ class TestAgyIsolation(unittest.TestCase):
             self.assertTrue((dst / "submission_pages.txt").is_file())
             self.assertFalse((dst / "submission_structured.txt").exists())
 
+            # Lightweight Release bundle without pages/ dir must reconstruct visual page bounds from manifests/
+            rel_root = root / "release_bundle" / "prepared_materials"
+            (rel_root / "tender").mkdir(parents=True)
+            (rel_root / "tender" / "tender_pages.txt").write_text("=== [招标文件 第 1 页 / 共 2 页] ===\n要求\n", encoding="utf-8")
+            orchestrator.write_json(rel_root / "tender" / "tender_manifest.json", {
+                "rendered_documents": [{"doc_index": 1, "page_count": 2, "page_prefix": "page_"}],
+                "rendered_page_count": 2,
+            })
+            (rel_root / "submissions" / "ANON-01").mkdir(parents=True)
+            (rel_root / "submissions" / "ANON-01" / "submission_pages.txt").write_text("=== [参评标书 第 1 页 / 共 3 页] ===\n正文\n", encoding="utf-8")
+            (rel_root.parent / "manifests").mkdir(parents=True)
+            orchestrator.write_json(rel_root.parent / "manifests" / "ANON-01_manifest.json", {"rendered_page_count": 3})
+            rel_idx = orchestrator.evidence_index(rel_root, ["ANON-01"])
+            self.assertEqual(rel_idx["ANON-01"][1], {1, 2, 3})
+            self.assertEqual(rel_idx["tender"][1], {1, 2})
+            orchestrator.check_quote(dict(_quote("第2页附图", 2), quote_kind="visual_observation"), "ANON-01", rel_idx)
+            with self.assertRaisesRegex(ValueError, "invalid physical page"):
+                orchestrator.check_quote(dict(_quote("越界页", 4), quote_kind="visual_observation"), "ANON-01", rel_idx)
+
 
 class TestRuntimeGates(unittest.TestCase):
     def test_strict_recursive_types(self):

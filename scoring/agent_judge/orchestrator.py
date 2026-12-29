@@ -62,7 +62,7 @@ AGY_EXEC_TRIGGER_TEMPLATE = (
 )
 SANDBOX_EXCLUDE_FILES = frozenset({"submission_structured.txt"})
 PIPELINE_ARCH_VERSION = "cross_panel_v4"
-PIPELINE_RELEASE_VERSION = "v4.2.2"
+PIPELINE_RELEASE_VERSION = "v4.2.3"
 
 DEFAULT_CODEX_TIMEOUT_SEC = int(os.environ.get("BIDBENCH_CODEX_TIMEOUT_SEC", "2700") or "2700")
 ENV_WHITELIST = {
@@ -1661,6 +1661,7 @@ def panel_blocks(rubric, n):
 
 def evidence_index(root, aids):
     index = {}
+    manifests_dir = root.parent / "manifests"
     for aid in [*aids, "tender"]:
         tender = aid == "tender"
         base = root/"tender" if tender else root/"submissions"/aid
@@ -1669,6 +1670,17 @@ def evidence_index(root, aids):
         images = {int(m[1]) for path in (base/"pages").glob("*.jpg")
                   if (m := re.fullmatch(r"(?:doc\d+_)?page_(\d+)\.jpg", path.name))
                   and path.is_file() and not path.is_symlink() and path.stat().st_size}
+        if not images and not (base/"pages").exists():
+            m_path = (base/"tender_manifest.json") if tender else (manifests_dir/f"{aid}_manifest.json")
+            if m_path.is_file():
+                m_obj = read_json(m_path)
+                if tender:
+                    images = {p for d in (m_obj.get("rendered_documents") or []) if d.get("page_prefix")
+                              for p in range(1, int(d.get("page_count") or 0) + 1)}
+                else:
+                    cnt = int(m_obj.get("rendered_page_count") or 0)
+                    if cnt > 0:
+                        images = set(range(1, cnt + 1))
         index[aid] = (pages, images, normalize_for_quote_match(raw) if tender else "")
     return index
 

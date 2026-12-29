@@ -4,6 +4,14 @@
 
 ---
 
+## `v4.2.3`（`cross_panel_v4` · 2026-12-29）——云端轻量 Release 证据包 `manifests/` 页图边界离线复核闭环修复
+
+### 改动背景与内容
+- 在 `wangxiaoshao1998-hue/bidbench` 首次 GitHub Actions 全链路真机实测（`CAL_2026-12-29_SMOKE01`）后下载 Release 归档包离线复核时发现：`judge.yml` 为将 `judging-evidence-bundle.tar.gz` 控制在轻量级体积（剔除数百 MB 的 `pages/*.jpg`），未拷入 `manifests/` 目录，且 `orchestrator.py` 的 `evidence_index()` 仅扫描物理 `pages/*.jpg` 而未在 `pages/` 被精简剥离时回退读取 `manifests/{aid}_manifest.json`（及 `tender_manifest.json`）中的 `rendered_page_count`，导致外部下载轻量证据包离线校验 `visual_observation` 视觉观察引文时误报 `missing page image`。
+- **最小修复**：① `judge.yml` 打包 `judging-evidence-bundle.tar.gz` 时一并收入 `manifests` 目录；② `evidence_index()` 在 `pages/` 目录不存在的轻量归档包模式下精确从 `manifests/{aid}_manifest.json` 与 `tender_manifest.json` 恢复渲染页号集合（在线跑分 `pages/` 存在时仍 100% 强制校验物理 `.jpg` 文件），版本号升至 `v4.2.3`。
+
+---
+
 ## `v4.2.2`（`cross_panel_v4` · 2026-12-29）——正式赛云端统一采用纯 OpenAI `GPT-6.3 Astra max` 独立多席位（`codex,codex`）
 
 ### 改动背景与内容
