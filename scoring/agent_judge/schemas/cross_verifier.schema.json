@@ -1,0 +1,119 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["unit_rulings", "rule_rulings"],
+  "properties": {
+    "unit_rulings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit_id", "candidates"],
+        "properties": {
+          "unit_id": {"type": "string"},
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["candidate_id", "support_quotes", "counter_quotes", "counter_search_scope", "is_missing", "why", "status", "score"],
+              "properties": {
+                "candidate_id": {"type": "string"},
+                "support_quotes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["source_doc", "quote_kind", "page_number", "verbatim_quote"],
+                    "properties": {
+                      "source_doc": {"type": "string", "enum": ["submission", "tender"]},
+                      "quote_kind": {"type": "string", "enum": ["verbatim_text", "visual_observation"]},
+                      "page_number": {"type": "integer"},
+                      "verbatim_quote": {"type": "string"}
+                    }
+                  }
+                },
+                "counter_quotes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["source_doc", "quote_kind", "page_number", "verbatim_quote"],
+                    "properties": {
+                      "source_doc": {"type": "string", "enum": ["submission", "tender"]},
+                      "quote_kind": {"type": "string", "enum": ["verbatim_text", "visual_observation"]},
+                      "page_number": {"type": "integer"},
+                      "verbatim_quote": {"type": "string"}
+                    }
+                  }
+                },
+                "counter_search_scope": {"type": "string"},
+                "is_missing": {"type": "boolean"},
+                "why": {"type": "string"},
+                "status": {"type": "string", "enum": ["determined", "unverifiable"]},
+                "score": {"type": ["number", "null"]}
+              }
+            }
+          }
+        }
+      }
+    },
+    "rule_rulings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["rule_id", "law_basis", "rule_valid_for_whole_bid_dq", "candidates"],
+        "properties": {
+          "rule_id": {"type": "string"},
+          "law_basis": {"type": "string"},
+          "rule_valid_for_whole_bid_dq": {"type": "boolean"},
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["candidate_id", "support_quotes", "counter_quotes", "counter_search_scope", "is_missing", "explanation", "independent_fact_key", "status"],
+              "properties": {
+                "candidate_id": {"type": "string"},
+                "support_quotes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["source_doc", "quote_kind", "page_number", "verbatim_quote"],
+                    "properties": {
+                      "source_doc": {"type": "string", "enum": ["submission", "tender"]},
+                      "quote_kind": {"type": "string", "enum": ["verbatim_text", "visual_observation"]},
+                      "page_number": {"type": "integer"},
+                      "verbatim_quote": {"type": "string"}
+                    }
+                  }
+                },
+                "counter_quotes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["source_doc", "quote_kind", "page_number", "verbatim_quote"],
+                    "properties": {
+                      "source_doc": {"type": "string", "enum": ["submission", "tender"]},
+                      "quote_kind": {"type": "string", "enum": ["verbatim_text", "visual_observation"]},
+                      "page_number": {"type": "integer"},
+                      "verbatim_quote": {"type": "string"}
+                    }
+                  }
+                },
+                "counter_search_scope": {"type": "string"},
+                "is_missing": {"type": "boolean"},
+                "explanation": {"type": "string"},
+                "independent_fact_key": {"type": "string"},
+                "status": {"type": "string", "enum": ["triggered", "not_triggered", "unverifiable"]}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

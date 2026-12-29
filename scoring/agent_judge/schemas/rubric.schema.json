@@ -3,8 +3,6 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "material_sufficient_for_scoring",
-    "insufficient_material_reason",
     "project_title",
     "purchasing_unit",
     "scoring_method_name",
@@ -18,8 +16,6 @@
     "disqualification_rules"
   ],
   "properties": {
-    "material_sufficient_for_scoring": { "type": "boolean" },
-    "insufficient_material_reason": { "type": ["string", "null"] },
     "project_title": { "type": "string" },
     "purchasing_unit": { "type": "string" },
     "scoring_method_name": { "type": "string" },
@@ -39,11 +35,12 @@
           "source_clause_and_location",
           "max_score",
           "item_weight",
+          "is_objective",
           "scoring_mode",
           "weight_or_calculation",
-          "requires_peer_comparison",
           "tender_verbatim_criteria",
           "tiers",
+          "units",
           "anchoring_guide_and_required_evidence"
         ],
         "properties": {
@@ -52,9 +49,9 @@
           "source_clause_and_location": { "type": "string" },
           "max_score": { "type": "number" },
           "item_weight": { "type": "number" },
+          "is_objective": { "type": "boolean" },
           "scoring_mode": { "type": "string", "enum": ["tiered", "deduction", "formula", "professional_judgment"] },
           "weight_or_calculation": { "type": "string" },
-          "requires_peer_comparison": { "type": "boolean" },
           "tender_verbatim_criteria": { "type": "string" },
           "tiers": {
             "type": "array",
@@ -66,6 +63,40 @@
                 "tier_label": { "type": "string" },
                 "score_rule": { "type": "string" },
                 "condition": { "type": "string" }
+              }
+            }
+          },
+          "units": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["unit_id", "unit_name", "max_score", "allowed_scores", "score_range"],
+              "properties": {
+                "unit_id": { "type": "string" },
+                "unit_name": { "type": "string" },
+                "max_score": { "type": "number" },
+                "allowed_scores": {
+                  "anyOf": [
+                    { "type": "array", "items": { "type": "number" } },
+                    { "type": "null" }
+                  ]
+                },
+                "score_range": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["min", "max", "step"],
+                      "properties": {
+                        "min": { "type": "number" },
+                        "max": { "type": "number" },
+                        "step": { "type": ["number", "null"] }
+                      }
+                    },
+                    { "type": "null" }
+                  ]
+                }
               }
             }
           },

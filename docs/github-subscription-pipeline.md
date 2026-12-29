@@ -3,7 +3,7 @@
 - **适用阶段**：首期正式赛季（纯体系一：严格依据招标文件原评分办法计分与排名，统一折算为 100 分制保留 1 位小数同分并列，并列披露触发废标项；一周约 2 场、一月约 8 场）。
 - **核心代码组件**：
   - 开赛前 5 家专号余额冗余硬门禁（`>= 2 本` 水位）：[`sampling/preflight_balance_gate.py`](../sampling/preflight_balance_gate.py)
-  - 裁判规则集（7 个单职责独立 `AGENTS.md`）：[`scoring/agent_judge/agents/`](../scoring/agent_judge/agents/)
+  - 裁判规则集（6 个单职责独立 `AGENTS.md`，`cross_panel_v4 · v4.2.2`）：[`scoring/agent_judge/agents/`](../scoring/agent_judge/agents/)
   - 对称多阶段盲评调度器：[`scoring/agent_judge/orchestrator.py`](../scoring/agent_judge/orchestrator.py)
   - 专用订阅号隔离登录、令牌续期回写与防凭证泄漏门禁：[`scoring/agent_judge/codex_sub_helper.py`](../scoring/agent_judge/codex_sub_helper.py)
   - 参评原件交卷锁证生成器：[`scoring/agent_judge/lock_submissions.py`](../scoring/agent_judge/lock_submissions.py)
@@ -33,7 +33,7 @@
    - `cases/**/submissions-lock.json` 推送至 `main` 分支后自动触发 **`BidBench Step 2: Official Zero-Trust Blind Agent Judging`**（已移除 `publish_to_repo` 手动逃逸开关）；
    - 云端裸机按序完成：
      - **`Lock 1`（硬门禁校验 + 锁表前指纹对账 + 只读空白 `CODEX_HOME` 直连断言 + 起跑签入 Rekor）**：核对 `submissions-lock.json` 与云端锁表 Release 的评分表及 Rekor 锚定的五家锁表前导出指纹 100% 闭合；在 `/dev/shm` 创建全新空白配置目录并明文断言无 `config.toml`、无 `base_url` / `model_providers` 端点覆盖或代理变量；若传 `amend_issue` 须在起跑前校验 `amend_reason` 非空且公开 Issue 真实存在；随后将起跑锚点签入 **Sigstore Rekor**（中途失败或人工点取消均自动签发 `aborted-run-receipt.json`，人工点取消不构成重跑理由）；
-     - **`Lock 2`（物理隔离对称盲评）**：运行公开 `orchestrator.py`（`gpt-6.2-astra @ max`）；
+     - **`Lock 2`（物理隔离对称盲评）**：运行公开 `orchestrator.py`（全流程统一 `gpt-6.3-astra @ max` 物理隔离多席位 `codex,codex`）；
      - **`Lock 3`（离线核验、首轮防覆盖锁、Sigstore 签章与双平台归档）**：通过 `verify_run_bundle.py` 与 `scrub-check` 后，将全量 JSONL 对话证据包签入 **Sigstore Rekor**，归档至 GitHub Release；`publish_verified_run.py` 自动将首轮有效成绩锁定入榜（代码物理禁止后续重跑覆盖首轮成绩；若仅推送失败可传 `republish_release_tag` 幂等重发原签名包而不重调 AI；赛后仅受理可客观核验的事实或算术错误，须传 `--amend-issue` 并永久并列保留首轮原成绩 `judge_v2_original_first_run/`）；配置 `CNB_MIRROR_TOKEN` Secret 后，末尾自动将本场完整提交与证据标签异地镜像推送至独立 CNB 公开仓库（`github-mirror-main`）。
 
 ---
@@ -49,7 +49,7 @@
 /Users/wjb/.venv/bin/python3 scoring/agent_judge/codex_sub_helper.py login-dedicated --copy
 ```
 
-- 按提示登录**评标专用订阅号**后，脚本自动完成 `gpt-6.2-astra` 连通性预检，并将 Base64 编码凭证复制进 macOS 剪贴板（终端零明文回显）；
+- 按提示登录**评标专用订阅号**后，脚本自动完成 `gpt-6.3-astra` 连通性预检，并将 Base64 编码凭证复制进 macOS 剪贴板（终端零明文回显）；
 - 将其配置为 GitHub 仓库 Actions Secret **`CODEX_AUTH_JSON_B64`**（或执行 `gh secret set CODEX_AUTH_JSON_B64 --repo <ORG>/<REPO> < <(pbpaste)`）。
 
 ### 2. 配置 `GH_SECRET_ROTATION_PAT` 实现长效自动续期（推荐）

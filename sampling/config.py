@@ -52,7 +52,7 @@ LOCKED_QUERY_TEMPLATE: dict[str, Any] = {
 GATE_DEFINITIONS = [
     ("gate1_tender_body", "门槛1·真招标文件正文"),
     ("gate2_tech_requirement", "门槛2·明确要求编技术标"),
-    ("gate3_scoring_criteria", "门槛3·自带技术评分标准"),
+    ("gate3_scoring_criteria", "门槛3·自带可单卷独立评分标准(无按名次排位)"),
     ("gate4_readable_unique", "门槛4·可读且不重复"),
     ("gate5_budget_floor", "门槛5·总预算≥30万(未公开/费率放行)"),
     ("gate6_scorable_tech_floor", "门槛6·可评纯技术满分≥30分(云端锁表核验)"),

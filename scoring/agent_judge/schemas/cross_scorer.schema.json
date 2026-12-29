@@ -1,0 +1,61 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["unit_decisions"],
+  "properties": {
+    "unit_decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["unit_id", "candidates"],
+        "properties": {
+          "unit_id": {"type": "string"},
+          "candidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["candidate_id", "support_quotes", "counter_quotes", "counter_search_scope", "is_missing", "why", "score"],
+              "properties": {
+                "candidate_id": {"type": "string"},
+                "support_quotes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["source_doc", "quote_kind", "page_number", "verbatim_quote"],
+                    "properties": {
+                      "source_doc": {"type": "string", "enum": ["submission", "tender"]},
+                      "quote_kind": {"type": "string", "enum": ["verbatim_text", "visual_observation"]},
+                      "page_number": {"type": "integer"},
+                      "verbatim_quote": {"type": "string"}
+                    }
+                  }
+                },
+                "counter_quotes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["source_doc", "quote_kind", "page_number", "verbatim_quote"],
+                    "properties": {
+                      "source_doc": {"type": "string", "enum": ["submission", "tender"]},
+                      "quote_kind": {"type": "string", "enum": ["verbatim_text", "visual_observation"]},
+                      "page_number": {"type": "integer"},
+                      "verbatim_quote": {"type": "string"}
+                    }
+                  }
+                },
+                "counter_search_scope": {"type": "string"},
+                "is_missing": {"type": "boolean"},
+                "why": {"type": "string"},
+                "score": {"type": ["number", "null"]}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

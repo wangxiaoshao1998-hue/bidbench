@@ -22,10 +22,10 @@ on:
           - "secret_only"
           - "api_key"
       judge_model:
-        description: "官方裁判模型（默认 gpt-6.2-astra）"
+        description: "官方裁判模型（默认 gpt-6.3-astra）"
         required: false
         type: string
-        default: "gpt-6.2-astra"
+        default: "gpt-6.3-astra"
       reasoning_effort:
         description: "推理强度（默认 max）"
         required: false
@@ -52,7 +52,7 @@ permissions:
   attestations: write
 
 env:
-  PINNED_CODEX_NPM_VERSION: "0.175.0"
+  PINNED_CODEX_NPM_VERSION: "0.180.0"
   PINNED_PYPDF_VERSION: "5.1.0"
   PINNED_PILLOW_VERSION: "11.0.0"
 
@@ -93,9 +93,9 @@ jobs:
         env:
           REPO_IS_PRIVATE: ${{ github.event.repository.private }}
           INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR || inputs.case_dir }}
-          INPUT_JUDGE_MODEL: ${{ inputs.judge_model }}
-          INPUT_REASONING_EFFORT: ${{ inputs.reasoning_effort }}
-          INPUT_MIN_TECH_MAX: ${{ inputs.min_tech_max }}
+          INPUT_JUDGE_MODEL: ${{ inputs.judge_model || 'gpt-6.3-astra' }}
+          INPUT_REASONING_EFFORT: ${{ inputs.reasoning_effort || 'max' }}
+          INPUT_MIN_TECH_MAX: ${{ inputs.min_tech_max || '30.0' }}
         run: |
           python3 - <<'PY'
           import hashlib, json, os, re, subprocess, sys
@@ -231,6 +231,7 @@ jobs:
               "rubric_lock_timing": rubric_lock_timing,
               "judge_model": os.environ["INPUT_JUDGE_MODEL"],
               "reasoning_effort": os.environ["INPUT_REASONING_EFFORT"],
+              "probe_backends": "codex,codex",
               "min_tech_max_gate": float(os.environ["INPUT_MIN_TECH_MAX"]),
               "codex_version": codex_ver,
               "zero_submissions_present_at_lock_time": True,
@@ -250,8 +251,8 @@ jobs:
 
       - name: "[Subscription Auth] 在签入 Rekor 前校验内存隔离盘专用订阅凭证余量与沙盒连通性"
         env:
-          INPUT_AUTH_MODE: ${{ inputs.auth_mode }}
-          INPUT_JUDGE_MODEL: ${{ inputs.judge_model }}
+          INPUT_AUTH_MODE: ${{ inputs.auth_mode || 'secret_only' }}
+          INPUT_JUDGE_MODEL: ${{ inputs.judge_model || 'gpt-6.3-astra' }}
           CODEX_AUTH_JSON_B64: ${{ secrets.CODEX_AUTH_JSON_B64 }}
           CODEX_ACCESS_TOKEN: ${{ secrets.CODEX_ACCESS_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -300,15 +301,16 @@ jobs:
       - name: "[Stage 1A ∥ 1B] 执行双盲平行提表与抽题门槛 6 核验"
         env:
           INPUT_CASE_DIR: ${{ env.CLEAN_CASE_DIR || inputs.case_dir }}
-          INPUT_JUDGE_MODEL: ${{ inputs.judge_model }}
-          INPUT_REASONING_EFFORT: ${{ inputs.reasoning_effort }}
-          INPUT_MIN_TECH_MAX: ${{ inputs.min_tech_max }}
+          INPUT_JUDGE_MODEL: ${{ inputs.judge_model || 'gpt-6.3-astra' }}
+          INPUT_REASONING_EFFORT: ${{ inputs.reasoning_effort || 'max' }}
+          INPUT_MIN_TECH_MAX: ${{ inputs.min_tech_max || '30.0' }}
         run: |
           python3 -u scoring/agent_judge/orchestrator.py \
             --case-dir "${INPUT_CASE_DIR}" \
             --out-dir "rubric_lock_output" \
             --model "${INPUT_JUDGE_MODEL}" \
             --effort "${INPUT_REASONING_EFFORT}" \
+            --probe-backends "codex,codex" \
             --min-tech-max "${INPUT_MIN_TECH_MAX}" \
             --lock-rubric-only \
             --no-resume

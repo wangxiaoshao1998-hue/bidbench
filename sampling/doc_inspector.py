@@ -441,7 +441,7 @@ def inspect_tender_document(
         )
         gate2_ok = bool(tech_snip) and bool(demand_snip)
 
-        # --- 门槛 3：自带技术评分标准 ---
+        # --- 门槛 3：自带可单卷独立评分的技术评分标准（组织者入口直接过滤按相对名次排位赋分的标书） ---
         score_pno, score_snip = find_evidence_snippet(
             pages,
             r"(?:综合评分法|综合评估法|评分标准|评标办法|评分细则|评审标准|分值分配|评分表)",
@@ -453,7 +453,12 @@ def inspect_tender_document(
         is_lowest_price_only = bool(re.search(r"最低评标价法|最低价中标", full_text)) and not bool(
             re.search(r"综合评分法|综合评估法", full_text)
         )
-        gate3_ok = bool(score_snip) and bool(points_snip) and not is_lowest_price_only
+        peer_rank_pno, peer_rank_snip = find_evidence_snippet(
+            pages,
+            r"(?:第\s*[1一]\s*名\s*(?:得|计|赋|给)\s*\d+(?:\.\d+)?\s*分[^\n。]{0,45}第\s*[2二]\s*名\s*(?:得|计|赋|给)\s*\d+|排名第\s*[1一]\s*(?:的)?\s*(?:得|计|赋)\s*\d+(?:\.\d+)?\s*分)",
+        )
+        has_peer_rank_scoring = bool(peer_rank_snip)
+        gate3_ok = bool(score_snip) and bool(points_snip) and not is_lowest_price_only and not has_peer_rank_scoring
 
         # --- 门槛 4：可读且同日不重复（对 PDF 同时核验跨平台 pypdf 可读，避免抽中 macOS PDFKit 可读但 Linux CI pypdf 乱码的文件） ---
         pypdf_ok = True
@@ -494,7 +499,10 @@ def inspect_tender_document(
         if not gate2_ok:
             failed_reasons.append("未满足门槛2（未见明确的技术方案/技术标编制及采购需求要求）")
         if not gate3_ok:
-            failed_reasons.append("未满足门槛3（未见明确的综合评分法技术打分标准）")
+            if has_peer_rank_scoring:
+                failed_reasons.append(f"未满足门槛3（第{peer_rank_pno}{unit_label}含按相对名次排位赋分条款，组织者入口直接过滤）")
+            else:
+                failed_reasons.append("未满足门槛3（未见明确的综合评分法技术打分标准）")
         if not gate4_ok:
             failed_reasons.append(f"未满足门槛4（{dup_reason or '文件无法正常解析出可读中文正文'}）")
         if not gate5_ok and detected_budget_yuan is not None:

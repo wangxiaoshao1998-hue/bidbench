@@ -34,10 +34,10 @@ on:
           - "secret_only"
           - "api_key"
       judge_model:
-        description: "官方裁判模型（默认 gpt-6.2-astra）"
+        description: "官方裁判模型（默认 gpt-6.3-astra）"
         required: false
         type: string
-        default: "gpt-6.2-astra"
+        default: "gpt-6.3-astra"
       reasoning_effort:
         description: "推理强度（默认 max）"
         required: false
@@ -74,7 +74,7 @@ permissions:
   attestations: write
 
 env:
-  PINNED_CODEX_NPM_VERSION: "0.175.0"
+  PINNED_CODEX_NPM_VERSION: "0.180.0"
   PINNED_PYPDF_VERSION: "5.1.0"
   PINNED_PILLOW_VERSION: "11.0.0"
 
@@ -114,7 +114,7 @@ jobs:
           CLEAN_DIR="$(RAW_TARGET="${RAW_TARGET}" python3 -c 'import os; from pathlib import Path; r=Path.cwd().resolve(); p=(r / os.environ["RAW_TARGET"].strip()).resolve(); assert p.is_relative_to(r) and p != r and p.is_dir(), f"Invalid case_dir: {p}"; print(p.relative_to(r).as_posix())')"
           echo "CLEAN_CASE_DIR=${CLEAN_DIR}" >> "${GITHUB_ENV}"
           echo "RESOLVED_AUTH_MODE=${{ inputs.auth_mode || 'secret_only' }}" >> "${GITHUB_ENV}"
-          echo "RESOLVED_JUDGE_MODEL=${{ inputs.judge_model || 'gpt-6.2-astra' }}" >> "${GITHUB_ENV}"
+          echo "RESOLVED_JUDGE_MODEL=${{ inputs.judge_model || 'gpt-6.3-astra' }}" >> "${GITHUB_ENV}"
           echo "RESOLVED_EFFORT=${{ inputs.reasoning_effort || 'max' }}" >> "${GITHUB_ENV}"
           echo "RESOLVED_PARALLEL=${{ inputs.parallel || '3' }}" >> "${GITHUB_ENV}"
           git lfs install --local --skip-smudge
@@ -230,7 +230,12 @@ jobs:
           # 正式赛季硬门禁（决策 1A）：仓库必须为 Public，且密码学锚定 locked_rubric_v2.json 至 lock-rubric.yml 签发的云端 Release + Sigstore Rekor 硬件签名与源码 Commit 指纹
           prelock_rel_tag = None
           prelock_bundle_sha = None
-          if season_track != "pilot_calibration_v0":
+          has_cloud_prelock = (
+              os.environ.get("REPO_IS_PRIVATE", "").lower() != "true"
+              and (case_dir / "rubric_prelock_commitment.json").is_file()
+              and bool(json.loads((case_dir / "rubric_prelock_commitment.json").read_text(encoding="utf-8")).get("prelock_release_tag"))
+          )
+          if season_track != "pilot_calibration_v0" or has_cloud_prelock:
               if os.environ.get("REPO_IS_PRIVATE", "").lower() == "true":
                   raise RuntimeError(
                       "[违规阻断 · 决策 1A] 正式赛季场次 (official_season_v1) 严禁在 Private 私有仓库下执行公开盲评！"
@@ -359,6 +364,7 @@ jobs:
               "auth_mode_requested": os.environ["INPUT_AUTH_MODE"],
               "judge_model": os.environ["INPUT_JUDGE_MODEL"],
               "reasoning_effort": os.environ["INPUT_REASONING_EFFORT"],
+              "probe_backends": "codex,codex",
               "codex_version": codex_ver,
               "agents_md_sha256": __import__("scoring.agent_judge.orchestrator", fromlist=["compute_agents_bundle_sha256"]).compute_agents_bundle_sha256(),
               "orchestrator_sha256": hashlib.sha256(Path("scoring/agent_judge/orchestrator.py").read_bytes()).hexdigest(),
@@ -434,6 +440,7 @@ jobs:
             --out-dir "judging_output" \
             --model "${INPUT_JUDGE_MODEL}" \
             --effort "${INPUT_REASONING_EFFORT}" \
+            --probe-backends "codex,codex" \
             --parallel "${INPUT_PARALLEL}" \
             --no-resume
 

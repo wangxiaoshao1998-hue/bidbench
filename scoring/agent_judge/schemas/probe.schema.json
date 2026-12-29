@@ -1,0 +1,61 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["item_maps", "evidence_pairs"],
+  "properties": {
+    "item_maps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item_id", "page_spans", "coverage_summary"],
+        "properties": {
+          "item_id": {"type": "string"},
+          "page_spans": {
+            "type": "array",
+            "items": {"type": "array", "items": {"type": "integer"}}
+          },
+          "coverage_summary": {"type": "string"}
+        }
+      }
+    },
+    "evidence_pairs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target_id", "page_span", "observation", "counter_quotes", "counter_search_scope"],
+        "properties": {
+          "target_id": {"type": "string"},
+          "page_span": {"type": "array", "items": {"type": "integer"}},
+          "observation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source_doc", "quote_kind", "page_number", "verbatim_quote"],
+            "properties": {
+              "source_doc": {"type": "string", "enum": ["submission", "tender"]},
+              "quote_kind": {"type": "string", "enum": ["verbatim_text", "visual_observation"]},
+              "page_number": {"type": "integer"},
+              "verbatim_quote": {"type": "string"}
+            }
+          },
+          "counter_quotes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["source_doc", "quote_kind", "page_number", "verbatim_quote"],
+              "properties": {
+                "source_doc": {"type": "string", "enum": ["submission", "tender"]},
+                "quote_kind": {"type": "string", "enum": ["verbatim_text", "visual_observation"]},
+                "page_number": {"type": "integer"},
+                "verbatim_quote": {"type": "string"}
+              }
+            }
+          },
+          "counter_search_scope": {"type": "string"}
+        }
+      }
+    }
+  }
+}

@@ -58,7 +58,8 @@ REAL_PROVIDER_DOMAINS = (
 )
 
 JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b")
-OPENAI_SK_RE = re.compile(r"\bsk-(?:(?:proj-|svcacct-|live-|ant-)[A-Za-z0-9_-]{24,}|[A-Za-z0-9]{40,})\b")
+OPENAI_SK_RE = re.compile(r"\bsk-(?:(?:proj-|svcacct-|live-|ant-|or-v1-)[A-Za-z0-9_-]{24,}|[A-Za-z0-9]{40,})\b")
+GOOGLE_AI_KEY_RE = re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")
 GITHUB_PAT_RE = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{24,}|github_pat_[A-Za-z0-9_]{40,})\b")
 QIANLIMA_KEY_RE = re.compile(r"\bqlm_[A-Za-z0-9_-]{16,}\b")
 JSON_TOKEN_FIELD_RE = re.compile(r'"(?:refresh_token|access_token|id_token)"\s*:\s*"([^"\s]{24,})"')
@@ -104,12 +105,17 @@ def _collect_live_secret_literals() -> list[tuple[str, str]]:
     literals: list[tuple[str, str]] = []
     for env_k in (
         "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENROUTER_API_KEY",
         "CODEX_ACCESS_TOKEN",
         "GH_SECRET_ROTATION_PAT",
         "AUTH_SYNC_MASTER_KEY",
         "GITHUB_TOKEN",
         "QIANLIMA_API_KEY",
         "CNB_TOKEN",
+        "CNB_MIRROR_TOKEN",
+        "ANTIGRAVITY_CSRF_TOKEN",
     ):
         val = os.environ.get(env_k, "").strip()
         if len(val) >= 16:
@@ -136,6 +142,14 @@ def _collect_live_secret_literals() -> list[tuple[str, str]]:
                     literals.append(("Live auth.json OPENAI_API_KEY", ak))
             except Exception:
                 pass
+    for home in {Path.home() / ".pi/agent", Path(os.getenv("PI_CODING_AGENT_DIR") or "~/.pi/agent").expanduser()}:
+        auth = home / "auth.json"
+        if auth.is_file():
+            for entry in json.loads(auth.read_text()).values():
+                if isinstance(entry, dict):
+                    for key in ("access", "refresh"):
+                        if isinstance(value := entry.get(key), str) and value:
+                            literals.append((f"Live Pi {key}", value))
     return literals
 
 
@@ -161,27 +175,28 @@ def scrub_check_directory(target_dir: Path) -> None:
         hit_live = False
         for lbl, lit in live_literals:
             if lit in txt:
-                findings.append(f"[{lbl}] {rel_p} 命中当前活跃凭证原值: {lit[:8]}...[REDACTED]")
+                findings.append(f"[{lbl}] {rel_p}")
                 hit_live = True
                 break
         if hit_live:
             continue
 
-        # 2. OpenAI / Anthropic `sk-...`、GitHub PAT 与千里马 MCP 密钥特征
+        # 2. OpenAI / Anthropic / OpenRouter `sk-...`、Google Gemini `AIza...`、GitHub PAT 与千里马 MCP 密钥特征
         for pat_lbl, pat in (
-            ("OpenAI/Anthropic API Secret Key", OPENAI_SK_RE),
+            ("OpenAI/Anthropic/OpenRouter API Secret Key", OPENAI_SK_RE),
+            ("Google Gemini API Key", GOOGLE_AI_KEY_RE),
             ("GitHub PAT", GITHUB_PAT_RE),
             ("Qianlima MCP API Key", QIANLIMA_KEY_RE),
         ):
             m_sk = pat.search(txt)
             if m_sk and not any(h in m_sk.group(0).lower() for h in PLACEHOLDER_HINTS):
-                findings.append(f"[{pat_lbl}] {rel_p} 命中密钥特征: {m_sk.group(0)[:10]}...[REDACTED]")
+                findings.append(f"[{pat_lbl}] {rel_p}")
 
         # 3. JWT 精准核验（解码 Payload 识别真实身份提供商，豁免信息化标书接口设计示例 JWT）
         for m_jwt in JWT_RE.finditer(txt):
             tok = m_jwt.group(0)
             if _is_real_provider_jwt(tok):
-                findings.append(f"[Real Provider OAuth JWT] {rel_p} 命中真实平台身份令牌: {tok[:10]}...[REDACTED]")
+                findings.append(f"[Real Provider OAuth JWT] {rel_p}")
                 break
 
         # 4. JSON OAuth refresh_token / access_token 高熵真令牌检测
@@ -191,11 +206,11 @@ def scrub_check_directory(target_dir: Path) -> None:
             if any(h in low_v for h in PLACEHOLDER_HINTS):
                 continue
             if _is_real_provider_jwt(val):
-                findings.append(f"[JSON Real OAuth JWT] {rel_p} 命中真实 OAuth 字段令牌: {val[:10]}...[REDACTED]")
+                findings.append(f"[JSON Real OAuth JWT] {rel_p}")
                 break
             has_mix = any(c.isupper() for c in val) and any(c.islower() for c in val) and any(c.isdigit() for c in val)
             if len(val) >= 40 and has_mix and _shannon_entropy(val) >= 4.25:
-                findings.append(f"[JSON High-Entropy OAuth Token] {rel_p} 命中高熵刷新令牌: {val[:10]}...[REDACTED]")
+                findings.append(f"[JSON High-Entropy OAuth Token] {rel_p}")
                 break
 
     if findings:
@@ -691,19 +706,19 @@ def main() -> None:
     p_login.add_argument("--codex-home", default=str(DEFAULT_DEDICATED_HOME), help="专用订阅隔离目录（默认 ~/.bidbench_codex_sub）")
     p_login.add_argument("--device", action="store_true", help="本机终端使用 8 位设备码模式登录")
     p_login.add_argument("--copy", action="store_true", help="将 Base64 凭证直接复制到 macOS 剪贴板（不在终端回显）")
-    p_login.add_argument("--model", default="gpt-6.2-astra", help="预检模型名称（默认 gpt-6.2-astra）")
+    p_login.add_argument("--model", default="gpt-6.3-astra", help="预检模型名称（默认 gpt-6.3-astra）")
 
     p_ci = sub.add_parser("ci-auth", help="GitHub Actions 云端运行器非交互静默鉴权与配额预检")
     p_ci.add_argument("--mode", choices=["secret_only", "api_key"], default="secret_only")
     p_ci.add_argument("--codex-home", required=True, help="云端内存临时隔离目录（如 /dev/shm/bb_codex_home_xxx）")
-    p_ci.add_argument("--model", default="gpt-6.2-astra", help="预检模型名称")
+    p_ci.add_argument("--model", default="gpt-6.3-astra", help="预检模型名称（默认 gpt-6.3-astra）")
 
     p_rot = sub.add_parser("maybe-rotate-secret", help="销毁内存盘前检测并自动回写轮换后的 CODEX_AUTH_JSON_B64 Secret")
     p_rot.add_argument("--codex-home", required=True, help="云端内存临时隔离目录")
     p_rot.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""), help="GitHub 仓库 owner/name")
 
     p_scrub = sub.add_parser("scrub-check", help="扫描公开证据包或待提交目录，阻断任何真实账号令牌/密钥泄漏")
-    p_scrub.add_argument("--dir", required=True, help="待扫描目录")
+    p_scrub.add_argument("--dir", "--scan-dir", required=True, help="待扫描目录")
 
     args = ap.parse_args()
     if args.cmd == "login-dedicated":

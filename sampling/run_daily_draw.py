@@ -913,7 +913,7 @@ def run_pipeline(args: argparse.Namespace, api_key: str, out_dir: Path, state: L
                     title=title,
                     purchasing_unit=purchasing_unit,
                     min_tech_max=float(getattr(args, "min_tech_max", 30.0)),
-                    model=str(getattr(args, "gate6_model", "gpt-6.2-astra")),
+                    model=str(getattr(args, "gate6_model", "gpt-6.3-astra")),
                     effort=str(getattr(args, "gate6_effort", "max")),
                     strict=(local_g6_mode == "require"),
                     log_fn=state.log,
@@ -1118,7 +1118,7 @@ def run_local_gate6_precheck(
     title: str,
     purchasing_unit: str,
     min_tech_max: float = 30.0,
-    model: str = "gpt-6.2-astra",
+    model: str = "gpt-6.3-astra",
     effort: str = "max",
     strict: bool = True,
     log_fn: Any = print,
@@ -1425,7 +1425,7 @@ def resume_after_gate6_skip(
     cnb_token: str = "",
     local_gate6: str = "require",
     min_tech_max: float = 30.0,
-    gate6_model: str = "gpt-6.2-astra",
+    gate6_model: str = "gpt-6.3-astra",
     gate6_effort: str = "max",
     reveal_immediately: bool = False,
 ) -> None:
@@ -1854,7 +1854,7 @@ def main() -> None:
         help="开写前本地双盲预核门槛 6（可评纯技术满分 >= 30 分）防白烧钱模式（v2.0 晚揭题默认 require，立即揭题默认 auto）",
     )
     parser.add_argument("--min-tech-max", type=float, default=30.0, help="门槛 6 最低可评纯技术满分（默认 30.0）")
-    parser.add_argument("--gate6-model", default="gpt-6.2-astra", help="本地门槛 6 预检模型（默认 gpt-6.2-astra）")
+    parser.add_argument("--gate6-model", default="gpt-6.3-astra", help="本地门槛 6 预检模型（默认 gpt-6.3-astra）")
     parser.add_argument("--gate6-effort", default="max", help="本地门槛 6 预检推理强度（默认 max）")
     parser.add_argument(
         "--github-repo",
