@@ -1,0 +1,137 @@
+{
+  "schema": "bidbench.scorecard.v2",
+  "release_version": "v4.2.2",
+  "run_tag": "official",
+  "generation_status": "completed",
+  "case_id": "BB-CAL-20261229-SMOKE01",
+  "vendor_id": "lianqi",
+  "product_name": "链企AI",
+  "submission_file": "lianqi.docx",
+  "submission_sha256": "5b9d89e33fa2c495dea488234adc095900638dbb164b8916093890113b4ed7bb",
+  "anon_id": "ANON-02",
+  "judge_model": "gpt-6.3-astra",
+  "reasoning_effort": "max",
+  "technical_score": 12.0,
+  "technical_max_score": 40.0,
+  "score_100": 30.0,
+  "score_rate_pct": 30.0,
+  "se_100": 0.0,
+  "panel_raw_totals": [
+    12.0,
+    12.0,
+    12.0
+  ],
+  "raw_total": 30.0,
+  "final_total": 30.0,
+  "rank": 2,
+  "rank_lo": 2,
+  "rank_hi": 2,
+  "valid_rank": null,
+  "rank_status": "名次稳定",
+  "compliance_status": "red_card",
+  "substantive_pass": false,
+  "independent_disqualification_count": 1,
+  "disqualified_clause_count": 1,
+  "disqualification_summary": "红牌 D01",
+  "triggered_disqualifications": [
+    {
+      "rule_id": "D01",
+      "status": "triggered",
+      "resolution_mode": "dual_key_confirmed_red_card",
+      "independent_fact_key": "D01",
+      "verifier_fact_keys": [
+        "D01",
+        "D01"
+      ],
+      "evidence_quote": "★实质性废标条款 D01：本项目最高允许总工期为 60 日历日；投标文件中承诺总工期超过 60 日历日……的，按投标无效（废标）处理。……我方承诺本项目施工与调试交付总工期为 68 日历日（自开工……令下达之日起第 68 日历日完成竣工验收移交）。……施工总工期安排下方泵站示意图标题标注“PLAN-B-68DAYS”，与正文承诺的68日历日一致。……★实质性废标条款 D01：本项目最高允许总工期为 60 日历日；投标文件中承诺总工期超过 60 日历日……的，按投标无效（废标）处理。……我方承诺本项目施工与调试交付总工期为 68 日历日（自开工……令下达之日起第 68 日历日完成竣工验收移交）。……施工总工期安排下方的泵站示意图标题标有“PLAN-B-68DAYS”，与正文承诺的68日历日一致。",
+      "location": "tender 第1页、tender 第1页、submission 第2页、submission 第2页、submission 第2页、tender 第1页、tender 第1页、submission 第2页、submission 第2页、submission 第2页",
+      "explanation": "投标人明确承诺施工与调试交付总工期为68日历日，并明确自开工令下达之日起第68日历日完成竣工验收移交。附图标注与正文一致，能够确认该期限覆盖项目整体交付。承诺总工期超过60日历日上限8日历日，触发D01，按投标无效（废标）处理。；本卷明确承诺施工与调试交付总工期为68日历日，并明确自开工令下达之日起第68日历日完成竣工验收移交。该承诺覆盖项目整体交付，附图工期标注与正文一致。承诺总工期超过招标上限8日历日，符合D01明定的整标无效条件。",
+      "support_quotes": [
+        {
+          "source_doc": "tender",
+          "quote_kind": "verbatim_text",
+          "page_number": 1,
+          "verbatim_quote": "★实质性废标条款 D01：本项目最高允许总工期为 60 日历日；投标文件中承诺总工期超过 60 日历日",
+          "quote_role": "support"
+        },
+        {
+          "source_doc": "tender",
+          "quote_kind": "verbatim_text",
+          "page_number": 1,
+          "verbatim_quote": "的，按投标无效（废标）处理。",
+          "quote_role": "support"
+        },
+        {
+          "source_doc": "submission",
+          "quote_kind": "verbatim_text",
+          "page_number": 2,
+          "verbatim_quote": "我方承诺本项目施工与调试交付总工期为 68 日历日（自开工",
+          "quote_role": "support"
+        },
+        {
+          "source_doc": "submission",
+          "quote_kind": "verbatim_text",
+          "page_number": 2,
+          "verbatim_quote": "令下达之日起第 68 日历日完成竣工验收移交）。",
+          "quote_role": "support"
+        },
+        {
+          "source_doc": "submission",
+          "quote_kind": "visual_observation",
+          "page_number": 2,
+          "verbatim_quote": "施工总工期安排下方泵站示意图标题标注“PLAN-B-68DAYS”，与正文承诺的68日历日一致。",
+          "quote_role": "support"
+        },
+        {
+          "source_doc": "tender",
+          "quote_kind": "verbatim_text",
+          "page_number": 1,
+          "verbatim_quote": "★实质性废标条款 D01：本项目最高允许总工期为 60 日历日；投标文件中承诺总工期超过 60 日历日",
+          "quote_role": "support"
+        },
+        {
+          "source_doc": "tender",
+          "quote_kind": "verbatim_text",
+          "page_number": 1,
+          "verbatim_quote": "的，按投标无效（废标）处理。",
+          "quote_role": "support"
+        },
+        {
+          "source_doc": "submission",
+          "quote_kind": "verbatim_text",
+          "page_number": 2,
+          "verbatim_quote": "我方承诺本项目施工与调试交付总工期为 68 日历日（自开工",
+          "quote_role": "support"
+        },
+        {
+          "source_doc": "submission",
+          "quote_kind": "verbatim_text",
+          "page_number": 2,
+          "verbatim_quote": "令下达之日起第 68 日历日完成竣工验收移交）。",
+          "quote_role": "support"
+        },
+        {
+          "source_doc": "submission",
+          "quote_kind": "visual_observation",
+          "page_number": 2,
+          "verbatim_quote": "施工总工期安排下方的泵站示意图标题标有“PLAN-B-68DAYS”，与正文承诺的68日历日一致。",
+          "quote_role": "support"
+        }
+      ],
+      "consequence_type": "whole_bid_disqualification",
+      "source_clause_and_location": "招标文件第1页，第二章《投标人须知（实质性响应要求）》★实质性废标条款D01，关联第2页第四章三、技术方案部分第2项。",
+      "consequence": "按投标无效（废标）处理，整标否决。"
+    }
+  ],
+  "subthreshold_accumulated_notices": [],
+  "se_estimable": true,
+  "se_delta_100": {
+    "ANON-01": 0.0
+  },
+  "quote_verification": {
+    "checked_quotes": 62,
+    "verified_quotes": 62,
+    "hit_rate_pct": 100.0,
+    "unmatched_samples": []
+  }
+}
