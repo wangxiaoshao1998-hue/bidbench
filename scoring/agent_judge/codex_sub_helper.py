@@ -16,14 +16,21 @@ from __future__ import annotations
 
 import argparse
 import base64
+import datetime as dt
 import hashlib
+import hmac
 import json
 import math
 import os
 import re
+import secrets
+import shutil
+import ssl
 import subprocess
 import sys
 import time
+import urllib.parse
+import urllib.request
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -99,6 +106,7 @@ def _collect_live_secret_literals() -> list[tuple[str, str]]:
         "OPENAI_API_KEY",
         "CODEX_ACCESS_TOKEN",
         "GH_SECRET_ROTATION_PAT",
+        "AUTH_SYNC_MASTER_KEY",
         "GITHUB_TOKEN",
         "QIANLIMA_API_KEY",
         "CNB_TOKEN",
@@ -277,16 +285,217 @@ def assert_clean_codex_home_no_url_override(
 def _inspect_auth_json_ttl_seconds(auth_path: Path) -> float | None:
     try:
         obj = json.loads(auth_path.read_text(encoding="utf-8"))
-        toks = obj.get("tokens") if isinstance(obj.get("tokens"), dict) else obj
-        if not isinstance(toks, dict):
-            return None
-        at = str(toks.get("access_token") or "").strip()
-        claims = _decode_jwt_claims(at)
-        if claims and isinstance(claims.get("exp"), (int, float)):
-            return float(claims["exp"]) - time.time()
+        exp = _auth_obj_exp_unix(obj)
+        if exp > 0:
+            return exp - time.time()
     except Exception:
         pass
     return None
+
+
+VAULT_REPO = "wangxiaoshao1998-hue/bidbench-ci-smoke"
+LEASE_VAR = "AUTH_ROTATION_LEASE"
+CODEX_BOX_VAR = "CODEX_AUTH_ENC_BOX"
+SYNC_REPOS_VAR = "AUTH_SYNC_REPOS"
+CLOUD_RENEW_DAYS = 4.0
+LEASE_TTL_SEC = 75
+
+
+def _auth_obj_exp_unix(obj: dict[str, Any]) -> float:
+    toks = obj.get("tokens") if isinstance(obj.get("tokens"), dict) else obj
+    if not isinstance(toks, dict):
+        return 0.0
+    claims = _decode_jwt_claims(str(toks.get("access_token") or "").strip())
+    if claims and isinstance(claims.get("exp"), (int, float)):
+        return float(claims["exp"])
+    return 0.0
+
+
+def _derive_sync_keys(master_hex: str, nonce: bytes) -> tuple[bytes, bytes]:
+    raw_key = bytes.fromhex(master_hex.strip())
+    if len(raw_key) != 32:
+        raise ValueError("AUTH_SYNC_MASTER_KEY must be 64 hex chars (32 bytes)")
+    prk = hmac.new(nonce, raw_key, hashlib.sha256).digest()
+    enc_key = hmac.new(prk, b"bx-aead-enc-v1\x01", hashlib.sha256).digest()
+    mac_key = hmac.new(prk, b"bx-aead-mac-v1\x02", hashlib.sha256).digest()
+    return enc_key, mac_key
+
+
+def _xor_sync_stream(enc_key: bytes, nonce: bytes, data: bytes) -> bytes:
+    out = bytearray(len(data))
+    blocks = (len(data) + 31) // 32
+    for ctr in range(blocks):
+        blk = hmac.new(enc_key, nonce + ctr.to_bytes(8, "big"), hashlib.sha256).digest()
+        start, end = ctr * 32, min(ctr * 32 + 32, len(data))
+        for i in range(start, end):
+            out[i] = data[i] ^ blk[i - start]
+    return bytes(out)
+
+
+def _aead_encrypt_sync(master_hex: str, plaintext: bytes) -> str:
+    nonce = secrets.token_bytes(16)
+    enc_key, mac_key = _derive_sync_keys(master_hex, nonce)
+    ct = _xor_sync_stream(enc_key, nonce, plaintext)
+    tag = hmac.new(mac_key, b"v1" + nonce + ct, hashlib.sha256).digest()
+    return "v1." + base64.urlsafe_b64encode(nonce + tag + ct).decode("ascii")
+
+
+def _aead_decrypt_sync(master_hex: str, token: str) -> bytes:
+    if not token.startswith("v1."):
+        raise ValueError("Unsupported cipher envelope")
+    blob = base64.urlsafe_b64decode(token[3:].encode("ascii"))
+    if len(blob) < 48:
+        raise ValueError("Truncated cipher envelope")
+    nonce, tag, ct = blob[:16], blob[16:48], blob[48:]
+    enc_key, mac_key = _derive_sync_keys(master_hex, nonce)
+    exp_tag = hmac.new(mac_key, b"v1" + nonce + ct, hashlib.sha256).digest()
+    if not hmac.compare_digest(tag, exp_tag):
+        raise ValueError("AEAD HMAC verification failed")
+    return _xor_sync_stream(enc_key, nonce, ct)
+
+
+def _gh_bin() -> str:
+    for cand in ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return shutil.which("gh") or "gh"
+
+
+def _gh_run_retry(cmd: list[str], pat: str, input_text: str | None = None, timeout: int = 30) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ, GH_TOKEN=pat)
+    last_p: subprocess.CompletedProcess[str] | None = None
+    for attempt in range(3):
+        try:
+            p = subprocess.run(cmd, input=input_text, text=True, capture_output=True, env=env, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if attempt < 2:
+                time.sleep(2.0 * (attempt + 1))
+                continue
+            raise
+        last_p = p
+        if p.returncode == 0 or ("404" in (p.stderr or "") and "variables/" in " ".join(cmd)):
+            return p
+        if attempt < 2:
+            time.sleep(2.0 * (attempt + 1))
+    assert last_p is not None
+    return last_p
+
+
+def _get_vault_var(name: str, pat: str) -> str:
+    if not pat:
+        return ""
+    p = _gh_run_retry([_gh_bin(), "api", f"repos/{VAULT_REPO}/actions/variables/{name}", "--jq", ".value"], pat)
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def _set_vault_var(name: str, value: str, pat: str) -> None:
+    if not pat:
+        return
+    gh = _gh_bin()
+    chk = _gh_run_retry([gh, "api", f"repos/{VAULT_REPO}/actions/variables/{name}"], pat)
+    payload = json.dumps({"name": name, "value": value})
+    if chk.returncode == 0:
+        _gh_run_retry([gh, "api", "--method", "PATCH", f"repos/{VAULT_REPO}/actions/variables/{name}", "--input", "-"], pat, payload)
+    else:
+        _gh_run_retry([gh, "api", "--method", "POST", f"repos/{VAULT_REPO}/actions/variables", "--input", "-"], pat, payload)
+
+
+def _read_codex_vault(master_hex: str, pat: str) -> dict[str, Any] | None:
+    if not master_hex or not pat:
+        return None
+    enc = _get_vault_var(CODEX_BOX_VAR, pat)
+    if not enc:
+        return None
+    try:
+        obj = json.loads(_aead_decrypt_sync(master_hex, enc).decode("utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _resolve_sync_repos(default_repo: str, pat: str) -> list[str]:
+    repos: list[str] = []
+    raw_list = _get_vault_var(SYNC_REPOS_VAR, pat)
+    for item in raw_list.split(","):
+        r = item.strip()
+        if r and r not in repos:
+            repos.append(r)
+    if default_repo and default_repo not in repos:
+        repos.append(default_repo)
+    return repos
+
+
+def _publish_codex_cross_repo(raw_bytes: bytes, default_repo: str, pat: str, master_hex: str) -> list[str]:
+    b64_new = base64.b64encode(raw_bytes).decode("ascii")
+    synced: list[str] = []
+    for target_repo in _resolve_sync_repos(default_repo, pat):
+        p = _gh_run_retry([_gh_bin(), "secret", "set", "CODEX_AUTH_JSON_B64", "--repo", target_repo], pat, b64_new, timeout=45)
+        if p.returncode == 0:
+            synced.append(target_repo)
+    if master_hex and pat:
+        _set_vault_var(CODEX_BOX_VAR, _aead_encrypt_sync(master_hex, raw_bytes), pat)
+    return synced
+
+
+def _try_acquire_lease(holder: str, pat: str) -> bool:
+    if not pat:
+        return False
+    now_u = int(time.time())
+    raw = _get_vault_var(LEASE_VAR, pat)
+    if raw:
+        try:
+            cur = json.loads(raw)
+            if int(cur.get("lease_until_unix") or 0) > now_u and cur.get("holder") != holder:
+                return False
+        except Exception:
+            pass
+    _set_vault_var(LEASE_VAR, json.dumps({"holder": holder, "lease_until_unix": now_u + LEASE_TTL_SEC}), pat)
+    time.sleep(1.2)
+    try:
+        return json.loads(_get_vault_var(LEASE_VAR, pat)).get("holder") == holder
+    except Exception:
+        return False
+
+
+def _release_lease(holder: str, pat: str) -> None:
+    if not pat:
+        return
+    try:
+        raw = _get_vault_var(LEASE_VAR, pat)
+        if raw and json.loads(raw).get("holder") == holder:
+            _set_vault_var(LEASE_VAR, json.dumps({"holder": holder, "lease_until_unix": 0}), pat)
+    except Exception:
+        pass
+
+
+def _renew_codex_oauth_direct(auth_obj: dict[str, Any]) -> dict[str, Any]:
+    toks = dict(auth_obj.get("tokens") or {})
+    claims = _decode_jwt_claims(str(toks.get("access_token") or ""))
+    if not claims or not claims.get("client_id") or not toks.get("refresh_token"):
+        raise RuntimeError("Missing client_id or refresh_token for proactive OAuth renewal")
+    form = urllib.parse.urlencode({
+        "grant_type": "refresh_token",
+        "client_id": str(claims["client_id"]),
+        "refresh_token": str(toks["refresh_token"]),
+    }).encode("utf-8")
+    ca = "/etc/ssl/cert.pem"
+    ctx = ssl.create_default_context(cafile=ca) if os.path.exists(ca) else ssl.create_default_context()
+    req = urllib.request.Request(
+        "https://auth.openai.com/oauth/token",
+        data=form,
+        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=25, context=ctx) as r:
+        resp = json.loads(r.read().decode("utf-8"))
+    if not resp.get("access_token"):
+        raise RuntimeError("OAuth refresh returned no access_token")
+    toks["access_token"] = resp["access_token"]
+    if resp.get("refresh_token"):
+        toks["refresh_token"] = resp["refresh_token"]
+    if resp.get("id_token"):
+        toks["id_token"] = resp["id_token"]
+    return dict(auth_obj, tokens=toks, last_refresh=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
 
 
 def cmd_login_dedicated(codex_home: Path, use_device_auth: bool, copy_clipboard: bool, model: str) -> None:
@@ -361,9 +570,43 @@ def cmd_ci_auth(mode: str, codex_home: Path, model: str) -> None:
 
     b64_secret = os.environ.get("CODEX_AUTH_JSON_B64", "").strip()
     tok_secret = os.environ.get("CODEX_ACCESS_TOKEN", "").strip()
+    rot_pat = os.environ.get("GH_SECRET_ROTATION_PAT", "").strip()
+    master_hex = os.environ.get("AUTH_SYNC_MASTER_KEY", "").strip()
+    cur_repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
 
+    candidates: list[dict[str, Any]] = []
     if b64_secret:
-        raw_bytes = base64.b64decode(b64_secret)
+        try:
+            obj_b64 = json.loads(base64.b64decode(b64_secret).decode("utf-8"))
+            if isinstance(obj_b64, dict):
+                candidates.append(obj_b64)
+        except Exception:
+            pass
+    v_obj = _read_codex_vault(master_hex, rot_pat)
+    if isinstance(v_obj, dict):
+        candidates.append(v_obj)
+
+    if candidates:
+        best_obj = max(candidates, key=_auth_obj_exp_unix)
+        rem_days = (_auth_obj_exp_unix(best_obj) - time.time()) / 86400.0
+        holder = f"{cur_repo or 'bidbench'}#{os.environ.get('GITHUB_RUN_ID', os.getpid())}"
+        if rem_days < CLOUD_RENEW_DAYS and rot_pat:
+            if _try_acquire_lease(holder, rot_pat):
+                try:
+                    v_recheck = _read_codex_vault(master_hex, rot_pat)
+                    if isinstance(v_recheck, dict) and _auth_obj_exp_unix(v_recheck) > _auth_obj_exp_unix(best_obj):
+                        best_obj = v_recheck
+                    if (_auth_obj_exp_unix(best_obj) - time.time()) / 86400.0 < CLOUD_RENEW_DAYS:
+                        best_obj = _renew_codex_oauth_direct(best_obj)
+                        raw_renewed = (json.dumps(best_obj, indent=2) + "\n").encode("utf-8")
+                        synced = _publish_codex_cross_repo(raw_renewed, cur_repo, rot_pat, master_hex)
+                        print(f"[CI-AUTH] 已完成跨仓租约自愈续期并同步 ({len(synced)} 个仓库 + 加密同步箱)。")
+                except Exception as exc:
+                    print(f"[CI-AUTH WARN] 跨仓预续期跳过，继续使用现有有效凭证: {type(exc).__name__}", file=sys.stderr)
+                finally:
+                    _release_lease(holder, rot_pat)
+
+        raw_bytes = (json.dumps(best_obj, indent=2) + "\n").encode("utf-8")
         auth_p = codex_home / "auth.json"
         auth_p.write_bytes(raw_bytes)
         os.chmod(auth_p, 0o600)
@@ -432,25 +675,12 @@ def cmd_maybe_rotate_secret(codex_home: Path, repo: str) -> None:
         print(f"[SECRET-ROTATION WARN] {warn_msg}", file=sys.stderr)
         return
 
-    b64_new = base64.b64encode(cur_bytes).decode("ascii")
-    gh_env = dict(os.environ)
-    gh_env["GH_TOKEN"] = rot_pat
-    proc = subprocess.run(
-        ["gh", "secret", "set", "CODEX_AUTH_JSON_B64", "--repo", repo],
-        input=b64_new,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=gh_env,
-        timeout=60,
-    )
-    if proc.returncode == 0:
-        print("[SECRET-ROTATION] 检测到 OAuth 刷新令牌轮换，已自动将最新 CODEX_AUTH_JSON_B64 回写至 GitHub Secret。")
+    master_hex = os.environ.get("AUTH_SYNC_MASTER_KEY", "").strip()
+    synced_repos = _publish_codex_cross_repo(cur_bytes, repo, rot_pat, master_hex)
+    if synced_repos:
+        print(f"[SECRET-ROTATION] 检测到 OAuth 刷新令牌轮换，已自动将最新 CODEX_AUTH_JSON_B64 跨仓回写 ({len(synced_repos)} 个仓库 + 加密同步箱)。")
     else:
-        print(
-            f"[SECRET-ROTATION WARN] 自动回写 CODEX_AUTH_JSON_B64 未成功 (rc={proc.returncode}): {(proc.stderr or '').strip()[:240]}",
-            file=sys.stderr,
-        )
+        print("[SECRET-ROTATION WARN] 自动回写 CODEX_AUTH_JSON_B64 未成功。", file=sys.stderr)
 
 
 def main() -> None:

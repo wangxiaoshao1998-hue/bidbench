@@ -379,6 +379,8 @@ jobs:
           CODEX_AUTH_JSON_B64: ${{ secrets.CODEX_AUTH_JSON_B64 }}
           CODEX_ACCESS_TOKEN: ${{ secrets.CODEX_ACCESS_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GH_SECRET_ROTATION_PAT: ${{ secrets.GH_SECRET_ROTATION_PAT }}
+          AUTH_SYNC_MASTER_KEY: ${{ secrets.AUTH_SYNC_MASTER_KEY }}
         run: |
           RAM_CODEX_HOME="$(mktemp -d /dev/shm/bb_codex_home_XXXXXX)"
           chmod 700 "${RAM_CODEX_HOME}"
@@ -709,6 +711,7 @@ jobs:
         if: always()
         env:
           GH_SECRET_ROTATION_PAT: ${{ secrets.GH_SECRET_ROTATION_PAT }}
+          AUTH_SYNC_MASTER_KEY: ${{ secrets.AUTH_SYNC_MASTER_KEY }}
         run: |
           if [ -n "${CODEX_HOME:-}" ] && [ -d "${CODEX_HOME}" ]; then
             python3 -u scoring/agent_judge/codex_sub_helper.py maybe-rotate-secret \
