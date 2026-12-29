@@ -1,0 +1,35 @@
+{
+  "schema": "bidbench.submissions_lock.v2",
+  "case_id": "BB-CAL-20261229-SMOKE01",
+  "match_seq": null,
+  "tender_sha256": "b926c1a3810e9947260a4073d74ef0bd410bed450dfab83a66fab07b783c279d",
+  "rubric_sha256": "13467cbbea15619af5b2532437a4be4eab2dc112fea0f0a81b5bd1f5deec000b",
+  "rubric_commitment_sha256": "2bdc719dc4e667681ea1a8314abace7dece142fd680ed1a1f2d1d15f530f0e88",
+  "sealed_at_utc": "2026-12-29T04:03:38+00:00",
+  "min_generation_start_utc": null,
+  "entries": [
+    {
+      "id": "lianqi",
+      "display_name": "链企AI",
+      "generation_status": "completed",
+      "has_formal_score": true,
+      "submission_file": "lianqi.docx",
+      "byte_size": 7028,
+      "sha256": "5b9d89e33fa2c495dea488234adc095900638dbb164b8916093890113b4ed7bb",
+      "chinese_char_count": 186,
+      "table_count": 0
+    },
+    {
+      "id": "xique",
+      "display_name": "喜鹊标书AI",
+      "generation_status": "completed",
+      "has_formal_score": true,
+      "submission_file": "xique.docx",
+      "byte_size": 7485,
+      "sha256": "ee5f0ab3a229d895be8ac123fca8e00a8f16a5fca8520483e484778765752b0f",
+      "chinese_char_count": 408,
+      "table_count": 0
+    }
+  ],
+  "raw_exports_manifest_sha256": "3eb394eab12236072f2f9541fd554271b7e829d049832a8b19ab3537d5c2d252"
+}
